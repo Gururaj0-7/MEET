@@ -33,6 +33,12 @@
       background: var(--card); border-radius: 18px; padding: 20px;
       box-shadow: 0 10px 25px rgba(0,0,0,0.3);
     }
+    .auth-tabs { display: flex; gap: 8px; margin-bottom: 14px; }
+    .auth-tabs button {
+      flex: 1; padding: 9px; border-radius: 10px; border: 1px solid var(--border);
+      background: #0f172a; color: var(--muted); font-weight: 600; cursor: pointer;
+    }
+    .auth-tabs button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
     .toolbar {
       display: flex; justify-content: space-between; align-items: center; gap: 8px;
       margin-bottom: 12px;
@@ -43,9 +49,7 @@
       background: #0f172a; color: var(--muted); font-size: 12px; font-weight: 600; cursor: pointer;
     }
     .toggle-btn.active { background: var(--accent); color: #fff; border-color: var(--accent); }
-    .filters-bar {
-      display: flex; gap: 8px; margin-bottom: 12px;
-    }
+    .filters-bar { display: flex; gap: 8px; margin-bottom: 12px; }
     .filters-bar input { flex: 1.4; padding: 9px 11px; font-size: 13px; }
     .filters-bar select {
       flex: 1; padding: 9px 10px; border-radius: 10px; border: 1px solid var(--border);
@@ -112,10 +116,41 @@
     <!-- AUTH VIEW -->
     <div id="viewAuth" class="card">
       <h2 style="margin-top:0;">Welcome to MEET</h2>
-      <p class="meta">10 intentional likes per day. Browse multiple profiles, match mutually, and unlock Premium to reveal phone numbers.</p>
-      <label for="authEmail">Email address</label>
-      <input type="email" id="authEmail" placeholder="you@example.com" />
-      <button class="btn btn-like" style="margin-top:14px;" onclick="sendMagicLink()">Send Login Link</button>
+      <p class="meta">10 intentional likes per day. Match mutually and unlock Premium to reveal phone numbers.</p>
+
+      <div class="auth-tabs">
+        <button id="authTabLogin" class="active" onclick="setAuthMode('login')">Log In</button>
+        <button id="authTabRegister" onclick="setAuthMode('register')">Register</button>
+      </div>
+
+      <!-- LOGIN FORM (Email + Password) -->
+      <div id="formLogin">
+        <label for="loginEmail">Email address</label>
+        <input type="email" id="loginEmail" placeholder="you@gmail.com" />
+        <label for="loginPassword">Password</label>
+        <input type="password" id="loginPassword" placeholder="Enter your password" />
+        <button class="btn btn-like" style="margin-top:14px;" onclick="loginWithPassword()">Log In</button>
+      </div>
+
+      <!-- REGISTER FORM (Email + Create Password -> OTP Verify) -->
+      <div id="formRegister" class="hidden">
+        <div id="regStep1">
+          <label for="regEmail">Gmail / Email address</label>
+          <input type="email" id="regEmail" placeholder="you@gmail.com" />
+          <label for="regPassword">Create Password (min 6 characters)</label>
+          <input type="password" id="regPassword" placeholder="Choose a strong password" />
+          <button class="btn btn-like" style="margin-top:14px;" onclick="registerAccount()">Send OTP to Email</button>
+        </div>
+
+        <div id="regStep2" class="hidden">
+          <p class="meta">We sent a 6-digit OTP code to <strong id="otpEmailLabel"></strong>. Enter it below to complete registration.</p>
+          <label for="otpCode">6-Digit OTP Code</label>
+          <input type="text" id="otpCode" maxlength="6" placeholder="123456" />
+          <button class="btn btn-like" style="margin-top:14px;" onclick="verifySignupOtp()">Verify OTP & Log In</button>
+          <button class="btn btn-reject" style="margin-top:8px;" onclick="resetRegisterForm()">Back</button>
+        </div>
+      </div>
+
       <p class="meta" id="authStatus" style="margin-top:10px;"></p>
     </div>
 
@@ -176,17 +211,90 @@
     let isPremium = false;
     let likesUsedToday = 0;
     let discoverQueue = [];
-    let discoverMode = "card"; // "card" | "list"
+    let discoverMode = "card";
     let searchQuery = "";
     let selectedCity = "all";
     let matches = [];
+    let pendingRegEmail = "";
 
     function showToast(msg, isError = false) {
       const t = document.getElementById("toast");
       t.textContent = msg;
       t.classList.toggle("err", isError);
       t.style.display = "block";
-      setTimeout(() => t.style.display = "none", 2600);
+      setTimeout(() => t.style.display = "none", 2800);
+    }
+
+    function setAuthMode(mode) {
+      document.getElementById("authTabLogin").classList.toggle("active", mode === "login");
+      document.getElementById("authTabRegister").classList.toggle("active", mode === "register");
+      document.getElementById("formLogin").classList.toggle("hidden", mode !== "login");
+      document.getElementById("formRegister").classList.toggle("hidden", mode !== "register");
+      document.getElementById("authStatus").textContent = "";
+    }
+
+    function resetRegisterForm() {
+      document.getElementById("regStep1").classList.remove("hidden");
+      document.getElementById("regStep2").classList.add("hidden");
+      document.getElementById("authStatus").textContent = "";
+    }
+
+    async function loginWithPassword() {
+      const email = document.getElementById("loginEmail").value.trim();
+      const password = document.getElementById("loginPassword").value;
+      if (!email || !password) return showToast("Enter email and password", true);
+
+      const status = document.getElementById("authStatus");
+      status.textContent = "Logging in...";
+      const { error } = await sb.auth.signInWithPassword({ email, password });
+      if (error) {
+        status.textContent = error.message;
+        return showToast(error.message, true);
+      }
+      status.textContent = "";
+      init();
+    }
+
+    async function registerAccount() {
+      const email = document.getElementById("regEmail").value.trim();
+      const password = document.getElementById("regPassword").value;
+      if (!email || password.length < 6) {
+        return showToast("Enter a valid email and password (6+ chars)", true);
+      }
+
+      const status = document.getElementById("authStatus");
+      status.textContent = "Sending OTP to your email...";
+      const { error } = await sb.auth.signUp({ email, password });
+      if (error) {
+        status.textContent = error.message;
+        return showToast(error.message, true);
+      }
+
+      pendingRegEmail = email;
+      document.getElementById("otpEmailLabel").textContent = email;
+      document.getElementById("regStep1").classList.add("hidden");
+      document.getElementById("regStep2").classList.remove("hidden");
+      status.textContent = "Check your Gmail inbox (and spam folder) for the 6-digit OTP.";
+    }
+
+    async function verifySignupOtp() {
+      const token = document.getElementById("otpCode").value.trim();
+      if (!token) return showToast("Enter the 6-digit OTP", true);
+
+      const status = document.getElementById("authStatus");
+      status.textContent = "Verifying OTP...";
+      const { error } = await sb.auth.verifyOtp({
+        email: pendingRegEmail,
+        token,
+        type: "signup"
+      });
+      if (error) {
+        status.textContent = error.message;
+        return showToast(error.message, true);
+      }
+      status.textContent = "";
+      showToast("Email verified! Welcome to MEET.");
+      init();
     }
 
     function showScreen(screen) {
@@ -290,25 +398,11 @@
       document.getElementById("matchCount").textContent = matches.length;
     }
 
-    async function sendMagicLink() {
-      const email = document.getElementById("authEmail").value.trim();
-      if (!email) return showToast("Enter your email first", true);
-      const status = document.getElementById("authStatus");
-      status.textContent = "Sending login link...";
-      const { error } = await sb.auth.signInWithOtp({
-        email,
-        options: { emailRedirectTo: window.location.origin + window.location.pathname }
-      });
-      if (error) {
-        status.textContent = error.message;
-        return showToast(error.message, true);
-      }
-      status.textContent = "Check your email inbox (and spam folder) for your login link!";
-    }
-
     async function signOut() {
       await sb.auth.signOut();
       currentUser = null;
+      resetRegisterForm();
+      setAuthMode("login");
       showScreen("auth");
     }
 
