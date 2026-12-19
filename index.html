@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>OnlyFive — Intentional Dating MVP</title>
+  <style>
+    :root {
+      --bg: #0f172a; --card: #1e293b; --accent: #f43f5e;
+      --green: #10b981; --gold: #f59e0b; --text: #f8fafc; --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; font-family: system-ui, sans-serif; }
+    body {
+      margin: 0; background: var(--bg); color: var(--text);
+      display: flex; justify-content: center; min-height: 100vh; padding: 16px;
+    }
+    .app { width: 100%; max-width: 400px; display: flex; flex-direction: column; gap: 12px; }
+    header {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 12px 16px; background: var(--card); border-radius: 14px;
+    }
+    .badge { font-size: 13px; background: #334155; padding: 4px 10px; border-radius: 99px; }
+    .badge.gold { background: rgba(245, 158, 11, 0.2); color: var(--gold); border: 1px solid var(--gold); }
+    nav { display: flex; gap: 8px; }
+    nav button {
+      flex: 1; padding: 10px; border: none; border-radius: 10px; cursor: pointer;
+      background: var(--card); color: var(--muted); font-weight: 600;
+    }
+    nav button.active { background: var(--accent); color: white; }
+    .card {
+      background: var(--card); border-radius: 18px; padding: 20px;
+      box-shadow: 0 10px 25px rgba(0,0,0,0.3);
+    }
+    .avatar {
+      width: 100%; height: 220px; border-radius: 12px; margin-bottom: 14px;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 64px; background: linear-gradient(135deg, #334155, #1e293b);
+    }
+    .meta { color: var(--muted); font-size: 14px; margin: 4px 0 10px; }
+    .actions { display: flex; gap: 12px; margin-top: 16px; }
+    .btn {
+      flex: 1; padding: 14px; border: none; border-radius: 12px;
+      font-size: 16px; font-weight: 700; cursor: pointer;
+    }
+    .btn-reject { background: #334155; color: var(--text); }
+    .btn-like { background: var(--accent); color: white; }
+    .btn-like:disabled { background: #475569; cursor: not-allowed; opacity: 0.7; }
+    .btn-gold { background: var(--gold); color: #0f172a; margin-top: 8px; width: 100%; }
+    .match-item {
+      background: #0f172a; padding: 14px; border-radius: 12px;
+      margin-bottom: 10px; border: 1px solid #334155;
+    }
+    .phone { font-family: monospace; font-size: 15px; color: var(--green); margin-top: 6px; }
+    .toast {
+      position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+      background: var(--green); color: #0f172a; padding: 10px 20px;
+      border-radius: 99px; font-weight: 700; display: none;
+    }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <div><strong>OnlyFive</strong></div>
+      <div style="display:flex; gap:8px; align-items:center;">
+        <span class="badge" id="likesLeft">❤️ 5/5</span>
+        <span class="badge" id="planBadge">Free</span>
+      </div>
+    </header>
+
+    <nav>
+      <button id="tabDiscover" class="active" onclick="switchTab('discover')">Discover</button>
+      <button id="tabMatches" onclick="switchTab('matches')">Matches (<span id="matchCount">0</span>)</button>
+      <button id="tabPremium" onclick="switchTab('premium')">Premium</button>
+    </nav>
+
+    <!-- DISCOVER VIEW -->
+    <div id="viewDiscover" class="card"></div>
+
+    <!-- MATCHES VIEW -->
+    <div id="viewMatches" class="card hidden">
+      <h3 style="margin-top:0;">Your Matches</h3>
+      <div id="matchesList"></div>
+    </div>
+
+    <!-- PREMIUM VIEW -->
+    <div id="viewPremium" class="card hidden">
+      <h3 style="margin-top:0;">OnlyFive Premium</h3>
+      <p class="meta">Unlock verified phone numbers of your mutual matches and start chatting directly.</p>
+      <button class="btn btn-gold" id="upgradeBtn" onclick="togglePremium()">
+        Activate Demo Premium (₹0 Test)
+      </button>
+    </div>
+  </div>
+
+  <div class="toast" id="toast">It's a Match! 🎉</div>
+
+  <script>
+    const DAILY_LIMIT = 5;
+    const TODAY = new Date().toISOString().slice(0, 10);
+
+    // Mock profiles (phone numbers are stored server-side in production!)
+    const PROFILES = [
+      { id: 1, name: "Aarav", age: 25, city: "Bengaluru", bio: "Coffee, weekend treks, and indie playlists.", emoji: "🧑‍💻", likedYou: true, phone: "+91 98765 43210" },
+      { id: 2, name: "Meera", age: 24, city: "Pune", bio: "Architect who loves street photography.", emoji: "📸", likedYou: true, phone: "+91 91234 56789" },
+      { id: 3, name: "Rohan", age: 26, city: "Mumbai", bio: "Half-marathon runner & home cook.", emoji: "🍳", likedYou: false, phone: "+91 99887 76655" },
+      { id: 4, name: "Diya", age: 23, city: "Hyderabad", bio: "Bookworm looking for cozy conversations.", emoji: "📚", likedYou: true, phone: "+91 90123 45678" },
+      { id: 5, name: "Kabir", age: 27, city: "Chennai", bio: "Music producer & filter coffee fan.", emoji: "🎧", likedYou: true, phone: "+91 93456 78901" },
+      { id: 6, name: "Ananya", age: 25, city: "Kochi", bio: "Marine biologist & sunrise chaser.", emoji: "🌅", likedYou: true, phone: "+91 95678 12345" }
+    ];
+
+    // Load or initialize app state
+    let state = JSON.parse(localStorage.getItem("onlyfive_state")) || {
+      date: TODAY, likesUsed: 0, seenIds: [], matchIds: [], isPremium: false
+    };
+
+    // Reset daily likes on a new day
+    if (state.date !== TODAY) {
+      state.date = TODAY;
+      state.likesUsed = 0;
+      saveState();
+    }
+
+    function saveState() {
+      localStorage.setItem("onlyfive_state", JSON.stringify(state));
+      renderHeader();
+    }
+
+    function showToast(msg) {
+      const t = document.getElementById("toast");
+      t.textContent = msg;
+      t.style.display = "block";
+      setTimeout(() => t.style.display = "none", 2200);
+    }
+
+    function switchTab(tab) {
+      ["discover", "matches", "premium"].forEach(name => {
+        document.getElementById("view" + name[0].toUpperCase() + name.slice(1)).classList.toggle("hidden", name !== tab);
+        document.getElementById("tab" + name[0].toUpperCase() + name.slice(1)).classList.toggle("active", name === tab);
+      });
+      if (tab === "discover") renderDiscover();
+      if (tab === "matches") renderMatches();
+    }
+
+    function renderHeader() {
+      const left = Math.max(0, DAILY_LIMIT - state.likesUsed);
+      document.getElementById("likesLeft").textContent = `❤️ ${left}/${DAILY_LIMIT}`;
+      document.getElementById("matchCount").textContent = state.matchIds.length;
+      const planBadge = document.getElementById("planBadge");
+      planBadge.textContent = state.isPremium ? "Premium" : "Free";
+      planBadge.classList.toggle("gold", state.isPremium);
+      document.getElementById("upgradeBtn").textContent = state.isPremium
+        ? "Switch back to Free (Test)"
+        : "Activate Demo Premium (₹0 Test)";
+    }
+
+    function renderDiscover() {
+      const container = document.getElementById("viewDiscover");
+      const next = PROFILES.find(p => !state.seenIds.includes(p.id));
+      const likesLeft = DAILY_LIMIT - state.likesUsed;
+
+      if (!next) {
+        container.innerHTML = `<p style="text-align:center;" class="meta">You've seen everyone for now! Check back later.</p>`;
+        return;
+      }
+
+      container.innerHTML = `
+        <div class="avatar">${next.emoji}</div>
+        <h2 style="margin:0;">${next.name}, ${next.age}</h2>
+        <div class="meta">${next.city} • Phone hidden until Match + Premium</div>
+        <p style="margin:0;">${next.bio}</p>
+        <div class="actions">
+          <button class="btn btn-reject" onclick="handleSwipe(${next.id}, false)">✕ Reject</button>
+          <button class="btn btn-like" ${likesLeft <= 0 ? "disabled" : ""} onclick="handleSwipe(${next.id}, true)">
+            ${likesLeft <= 0 ? "Limit Reached" : "♥ Like"}
+          </button>
+        </div>
+        ${likesLeft <= 0 ? `<p class="meta" style="text-align:center;margin-top:10px;">Come back tomorrow for 5 fresh likes!</p>` : ""}
+      `;
+    }
+
+    function handleSwipe(id, isLike) {
+      const profile = PROFILES.find(p => p.id === id);
+      if (isLike) {
+        if (state.likesUsed >= DAILY_LIMIT) return;
+        state.likesUsed++;
+        if (profile.likedYou) {
+          state.matchIds.push(id);
+          showToast(`It's a Match with ${profile.name}! 🎉`);
+        }
+      }
+      state.seenIds.push(id);
+      saveState();
+      renderDiscover();
+    }
+
+    function maskPhone(phone) {
+      return phone.slice(0, 4) + "••••••" + phone.slice(-2);
+    }
+
+    function renderMatches() {
+      const list = document.getElementById("matchesList");
+      if (state.matchIds.length === 0) {
+        list.innerHTML = `<p class="meta">No matches yet. Like someone in Discover!</p>`;
+        return;
+      }
+
+      list.innerHTML = state.matchIds.map(id => {
+        const p = PROFILES.find(x => x.id === id);
+        return `
+          <div class="match-item">
+            <strong>${p.emoji} ${p.name}, ${p.age}</strong> <span class="meta">• ${p.city}</span>
+            <div class="phone">
+              ${state.isPremium
+                ? `📞 ${p.phone}`
+                : `🔒 ${maskPhone(p.phone)}`}
+            </div>
+            ${!state.isPremium
+              ? `<button class="btn btn-gold" onclick="switchTab('premium')">Unlock Phone Number (Premium)</button>`
+              : ""}
+          </div>
+        `;
+      }).join("");
+    }
+
+    function togglePremium() {
+      state.isPremium = !state.isPremium;
+      saveState();
+      showToast(state.isPremium ? "Premium Activated!" : "Switched to Free Plan");
+      renderMatches();
+    }
+
+    renderHeader();
+    renderDiscover();
+  </script>
+</body>
+</html>
