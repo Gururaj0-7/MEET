@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>OnlyFive — Intentional Dating</title>
+  <title>MEET — Intentional Dating</title>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <style>
     :root {
@@ -16,7 +16,7 @@
       margin: 0; background: var(--bg); color: var(--text);
       display: flex; justify-content: center; min-height: 100vh; padding: 16px;
     }
-    .app { width: 100%; max-width: 420px; display: flex; flex-direction: column; gap: 12px; }
+    .app { width: 100%; max-width: 440px; display: flex; flex-direction: column; gap: 12px; }
     header {
       display: flex; justify-content: space-between; align-items: center;
       padding: 12px 16px; background: var(--card); border-radius: 14px;
@@ -33,10 +33,29 @@
       background: var(--card); border-radius: 18px; padding: 20px;
       box-shadow: 0 10px 25px rgba(0,0,0,0.3);
     }
+    .toolbar {
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+      margin-bottom: 12px;
+    }
+    .toggle-group { display: flex; gap: 6px; }
+    .toggle-btn {
+      padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border);
+      background: #0f172a; color: var(--muted); font-size: 12px; font-weight: 600; cursor: pointer;
+    }
+    .toggle-btn.active { background: var(--accent); color: #fff; border-color: var(--accent); }
     .avatar {
       width: 100%; height: 200px; border-radius: 12px; margin-bottom: 14px;
       display: flex; align-items: center; justify-content: center;
       font-size: 64px; background: linear-gradient(135deg, #334155, #1e293b);
+    }
+    .profiles-grid { display: flex; flex-direction: column; gap: 12px; }
+    .profile-tile {
+      background: #0f172a; border: 1px solid var(--border); border-radius: 14px; padding: 14px;
+    }
+    .tile-head { display: flex; align-items: center; gap: 12px; }
+    .tile-emoji {
+      width: 52px; height: 52px; border-radius: 12px; background: #1e293b;
+      display: flex; align-items: center; justify-content: center; font-size: 28px; flex-shrink: 0;
     }
     .meta { color: var(--muted); font-size: 14px; margin: 4px 0 12px; line-height: 1.4; }
     label { display: block; font-size: 13px; color: var(--muted); margin: 10px 0 4px; }
@@ -46,7 +65,7 @@
       font-size: 14px;
     }
     textarea { resize: vertical; min-height: 70px; }
-    .actions { display: flex; gap: 12px; margin-top: 16px; }
+    .actions { display: flex; gap: 12px; margin-top: 14px; }
     .btn {
       width: 100%; padding: 13px; border: none; border-radius: 12px;
       font-size: 15px; font-weight: 700; cursor: pointer; margin-top: 12px;
@@ -74,9 +93,9 @@
 <body>
   <div class="app">
     <header>
-      <div><strong>OnlyFive</strong></div>
+      <div><strong>MEET</strong></div>
       <div style="display:flex; gap:8px; align-items:center;">
-        <span class="badge hidden" id="likesLeft">❤️ 5/5</span>
+        <span class="badge hidden" id="likesLeft">❤️ 10/10</span>
         <span class="badge hidden" id="planBadge">Free</span>
         <button class="btn-ghost hidden" id="logoutBtn" onclick="signOut()">Logout</button>
       </div>
@@ -84,8 +103,8 @@
 
     <!-- AUTH VIEW -->
     <div id="viewAuth" class="card">
-      <h2 style="margin-top:0;">Welcome to OnlyFive</h2>
-      <p class="meta">5 intentional likes per day. Phone numbers stay hidden on the server until you mutually match and unlock Premium.</p>
+      <h2 style="margin-top:0;">Welcome to MEET</h2>
+      <p class="meta">10 intentional likes per day. Browse multiple profiles, match mutually, and unlock Premium to reveal phone numbers.</p>
       <label for="authEmail">Email address</label>
       <input type="email" id="authEmail" placeholder="you@example.com" />
       <button class="btn btn-like" style="margin-top:14px;" onclick="sendMagicLink()">Send Login Link</button>
@@ -129,7 +148,7 @@
 
     <!-- PREMIUM VIEW -->
     <div id="viewPremium" class="card hidden">
-      <h3 style="margin-top:0;">OnlyFive Premium</h3>
+      <h3 style="margin-top:0;">MEET Premium</h3>
       <p class="meta">Unlock the private phone numbers of people you have mutually matched with.</p>
       <p class="meta" id="premiumStatusText">Current plan: Free</p>
       <p class="meta">To upgrade while testing, set <code>is_premium = true</code> for your user in Supabase → <strong>Table Editor → subscriptions</strong>. Once you pick your price, you can connect Razorpay or Cashfree here.</p>
@@ -139,10 +158,9 @@
   <div class="toast" id="toast"></div>
 
   <script>
-    // Replace these two values with yours from Supabase -> Project Settings -> API
-    const SUPABASE_URL = "https://bpaxwtqdxtlnlkzarocr.supabase.co/rest/v1/";
+    const SUPABASE_URL = "https://bpaxwtqdxtlnlkzarocr.supabase.co";
     const SUPABASE_ANON_KEY = "sb_publishable_uOGTTDdYk-VF69txhcBjIA_QBAAPeBZ";
-    const DAILY_LIMIT = 5;
+    const DAILY_LIMIT = 10;
 
     const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
@@ -150,6 +168,7 @@
     let isPremium = false;
     let likesUsedToday = 0;
     let discoverQueue = [];
+    let discoverMode = "card"; // "card" | "list"
     let matches = [];
 
     function showToast(msg, isError = false) {
@@ -184,6 +203,11 @@
       showScreen(tab);
       if (tab === "discover") renderDiscover();
       if (tab === "matches") loadMatches();
+    }
+
+    function setDiscoverMode(mode) {
+      discoverMode = mode;
+      renderDiscover();
     }
 
     function renderHeader() {
@@ -247,7 +271,6 @@
     }
 
     async function loadAppData() {
-      // 1. Check subscription
       const { data: sub } = await sb
         .from("subscriptions")
         .select("is_premium")
@@ -255,7 +278,6 @@
         .maybeSingle();
       isPremium = Boolean(sub?.is_premium);
 
-      // 2. Count today's likes
       const startOfDay = new Date();
       startOfDay.setHours(0, 0, 0, 0);
       const { count } = await sb
@@ -266,7 +288,6 @@
         .gte("created_at", startOfDay.toISOString());
       likesUsedToday = count || 0;
 
-      // 3. Load profiles not yet swiped
       const { data: mySwipes } = await sb
         .from("swipes")
         .select("target_id")
@@ -283,15 +304,48 @@
 
     function renderDiscover() {
       const container = document.getElementById("viewDiscover");
-      const next = discoverQueue[0];
       const likesLeft = Math.max(0, DAILY_LIMIT - likesUsedToday);
 
-      if (!next) {
-        container.innerHTML = `<p class="meta" style="text-align:center;">No new profiles right now. Share your link to invite more people!</p>`;
+      const toolbarHtml = `
+        <div class="toolbar">
+          <span class="meta" style="margin:0;">${discoverQueue.length} profile${discoverQueue.length === 1 ? "" : "s"} available</span>
+          <div class="toggle-group">
+            <button class="toggle-btn ${discoverMode === "card" ? "active" : ""}" onclick="setDiscoverMode('card')">Card</button>
+            <button class="toggle-btn ${discoverMode === "list" ? "active" : ""}" onclick="setDiscoverMode('list')">All Profiles</button>
+          </div>
+        </div>
+      `;
+
+      if (discoverQueue.length === 0) {
+        container.innerHTML = toolbarHtml + `<p class="meta" style="text-align:center;">No new profiles right now. Share your link to invite more people!</p>`;
         return;
       }
 
-      container.innerHTML = `
+      if (discoverMode === "list") {
+        const cards = discoverQueue.map(p => `
+          <div class="profile-tile">
+            <div class="tile-head">
+              <div class="tile-emoji">${p.avatar_emoji || "🙂"}</div>
+              <div>
+                <strong>${p.name}, ${p.age}</strong>
+                <div class="meta" style="margin:2px 0 0;">${p.city} • Phone hidden</div>
+              </div>
+            </div>
+            <p class="meta" style="margin:10px 0 0;">${p.bio || ""}</p>
+            <div class="actions">
+              <button class="btn btn-reject" onclick="handleSwipe('${p.id}', false)">✕ Reject</button>
+              <button class="btn btn-like" ${likesLeft <= 0 ? "disabled" : ""} onclick="handleSwipe('${p.id}', true)">
+                ${likesLeft <= 0 ? "Limit Reached" : "♥ Like"}
+              </button>
+            </div>
+          </div>
+        `).join("");
+        container.innerHTML = toolbarHtml + `<div class="profiles-grid">${cards}</div>`;
+        return;
+      }
+
+      const next = discoverQueue[0];
+      container.innerHTML = toolbarHtml + `
         <div class="avatar">${next.avatar_emoji || "🙂"}</div>
         <h2 style="margin:0;">${next.name}, ${next.age}</h2>
         <div class="meta">${next.city} • Phone hidden until Match + Premium</div>
@@ -302,7 +356,7 @@
             ${likesLeft <= 0 ? "Limit Reached" : "♥ Like"}
           </button>
         </div>
-        ${likesLeft <= 0 ? `<p class="meta" style="text-align:center;margin-top:10px;">Come back tomorrow for 5 fresh likes!</p>` : ""}
+        ${likesLeft <= 0 ? `<p class="meta" style="text-align:center;margin-top:10px;">Come back tomorrow for 10 fresh likes!</p>` : ""}
       `;
     }
 
@@ -330,7 +384,7 @@
         }
       }
 
-      discoverQueue.shift();
+      discoverQueue = discoverQueue.filter(p => p.id !== targetId);
       renderHeader();
       renderDiscover();
     }
