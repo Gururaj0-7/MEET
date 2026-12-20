@@ -462,31 +462,47 @@
       showScreen("auth");
     }
 
+    // Show a problem on the login screen and keep it there (never bounce silently)
+    function showInitError(msg) {
+      console.error("MEET init error:", msg);
+      showScreen("auth");
+      $("authStatus").textContent = "⚠️ " + msg;
+      if (currentUser) $("logoutBtn").classList.remove("hidden");
+    }
+
+    let pendingInit = false;
     async function init() {
-      if (initRunning) return;
+      if (initRunning) { pendingInit = true; return; } // run again once the current run ends
       initRunning = true;
       try {
-        const { data: { session } } = await sb.auth.getSession();
+        const { data: { session }, error: sessErr } = await sb.auth.getSession();
+        if (sessErr) throw sessErr;
         if (!session) { showScreen("auth"); return; }
         currentUser = session.user;
+        $("authStatus").textContent = "";
+
         const { data: profile, error } = await sb
           .from("profiles").select("id").eq("id", currentUser.id).maybeSingle();
-        if (error) { showToast(error.message, true); showScreen("auth"); return; }
+        if (error) throw new Error("Could not read your profile: " + error.message);
+
         if (!profile) {
           await openProfileForm(false);
         } else {
           await loadAppData();
           switchTab("discover");
         }
+      } catch (err) {
+        showInitError((err && err.message) || String(err));
       } finally {
         initRunning = false;
+        if (pendingInit) { pendingInit = false; setTimeout(init, 0); }
       }
     }
 
     sb.auth.onAuthStateChange((event, session) => {
       if (event === "SIGNED_OUT") { resetState(); showScreen("auth"); return; }
       // Only re-init when the user actually changed (this event also fires on tab refocus)
-      if (event === "SIGNED_IN" && session?.user && session.user.id !== currentUser?.id) {
+      if ((event === "SIGNED_IN" || event === "INITIAL_SESSION") && session?.user && session.user.id !== currentUser?.id) {
         setTimeout(init, 0);
       }
     });
@@ -875,7 +891,10 @@
       ]);
       isPremium = Boolean(subRes.data?.is_premium);
       likesUsedToday = Number(likesRes.data) || 0;
-      if (discRes.error) showToast(friendlyError(discRes.error), true);
+      if (discRes.error) {
+        console.error("get_discover failed:", discRes.error);
+        showToast("Could not load profiles: " + discRes.error.message, true);
+      }
       discoverQueue = discRes.data || [];
       cacheProfiles(discoverQueue);
       await loadMatches();
