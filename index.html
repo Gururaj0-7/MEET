@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>MEET — Intentional Dating</title>
+  <title>MEET — Casual Dating & Connections</title>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <style>
     :root {
@@ -23,9 +23,9 @@
     }
     .badge { font-size: 12px; background: var(--border); padding: 4px 10px; border-radius: 99px; }
     .badge.gold { background: rgba(245, 158, 11, 0.2); color: var(--gold); border: 1px solid var(--gold); }
-    nav { display: flex; gap: 8px; }
+    nav { display: flex; gap: 6px; }
     nav button {
-      flex: 1; padding: 10px; border: none; border-radius: 10px; cursor: pointer;
+      flex: 1; padding: 10px 6px; border: none; border-radius: 10px; cursor: pointer;
       background: var(--card); color: var(--muted); font-weight: 600; font-size: 13px;
     }
     nav button.active { background: var(--accent); color: #fff; }
@@ -33,12 +33,24 @@
       background: var(--card); border-radius: 18px; padding: 20px;
       box-shadow: 0 10px 25px rgba(0,0,0,0.3);
     }
-    .auth-tabs { display: flex; gap: 8px; margin-bottom: 14px; }
-    .auth-tabs button {
-      flex: 1; padding: 9px; border-radius: 10px; border: 1px solid var(--border);
-      background: #0f172a; color: var(--muted); font-weight: 600; cursor: pointer;
+    .google-btn {
+      width: 100%; padding: 13px; border-radius: 12px; border: 1px solid #e2e8f0;
+      background: #fff; color: #0f172a; font-size: 15px; font-weight: 700;
+      cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 10px;
+      margin-top: 12px;
     }
-    .auth-tabs button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+    .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+    .chip {
+      padding: 7px 12px; border-radius: 99px; border: 1px solid var(--border);
+      background: #0f172a; color: var(--muted); font-size: 12px; cursor: pointer;
+      user-select: none;
+    }
+    .chip.selected { background: var(--accent); color: #fff; border-color: var(--accent); }
+    .tag {
+      display: inline-block; padding: 3px 8px; border-radius: 99px; font-size: 11px;
+      background: rgba(244, 63, 94, 0.15); color: #fda4af; border: 1px solid rgba(244, 63, 94, 0.35);
+      margin: 4px 4px 0 0;
+    }
     .toolbar {
       display: flex; justify-content: space-between; align-items: center; gap: 8px;
       margin-bottom: 12px;
@@ -51,12 +63,9 @@
     .toggle-btn.active { background: var(--accent); color: #fff; border-color: var(--accent); }
     .filters-bar { display: flex; gap: 8px; margin-bottom: 12px; }
     .filters-bar input { flex: 1.4; padding: 9px 11px; font-size: 13px; }
-    .filters-bar select {
-      flex: 1; padding: 9px 10px; border-radius: 10px; border: 1px solid var(--border);
-      background: #0f172a; color: var(--text); font-size: 13px;
-    }
+    .filters-bar select { flex: 1; padding: 9px 10px; font-size: 13px; }
     .avatar {
-      width: 100%; height: 240px; border-radius: 12px; margin-bottom: 14px;
+      width: 100%; height: 260px; border-radius: 12px; margin-bottom: 12px;
       display: flex; align-items: center; justify-content: center; overflow: hidden;
       font-size: 64px; background: linear-gradient(135deg, #334155, #1e293b);
     }
@@ -77,15 +86,15 @@
       width: 56px; height: 56px; border-radius: 12px; background: #1e293b; overflow: hidden;
       display: flex; align-items: center; justify-content: center; font-size: 28px; flex-shrink: 0;
     }
-    .meta { color: var(--muted); font-size: 13px; margin: 4px 0 12px; line-height: 1.4; }
-    label { display: block; font-size: 13px; color: var(--muted); margin: 10px 0 4px; }
+    .meta { color: var(--muted); font-size: 13px; margin: 4px 0 10px; line-height: 1.4; }
+    label { display: block; font-size: 13px; color: var(--muted); margin: 12px 0 4px; }
     input, textarea, select {
       width: 100%; padding: 11px 12px; border-radius: 10px;
       border: 1px solid var(--border); background: #0f172a; color: var(--text);
       font-size: 14px;
     }
     textarea { resize: vertical; min-height: 64px; }
-    .actions { display: flex; gap: 10px; margin-top: 12px; }
+    .actions { display: flex; gap: 8px; margin-top: 12px; }
     .btn {
       width: 100%; padding: 12px; border: none; border-radius: 12px;
       font-size: 14px; font-weight: 700; cursor: pointer; margin-top: 10px;
@@ -101,7 +110,6 @@
       margin-bottom: 10px; border: 1px solid var(--border);
     }
     .phone { font-family: monospace; font-size: 14px; color: var(--green); margin-top: 6px; }
-    /* Messenger styles */
     .chat-box {
       height: 280px; overflow-y: auto; background: #0f172a; border: 1px solid var(--border);
       border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 8px;
@@ -137,63 +145,39 @@
       </div>
     </header>
 
-    <!-- AUTH VIEW -->
+    <!-- AUTH VIEW (Google / Gmail Sign-In) -->
     <div id="viewAuth" class="card">
       <h2 style="margin-top:0;">Welcome to MEET</h2>
-      <p class="meta">Log in with Email ID or Phone Number + Password. New users verify once with an OTP.</p>
-
-      <div class="auth-tabs">
-        <button id="authTabLogin" class="active" onclick="setAuthMode('login')">Log In</button>
-        <button id="authTabRegister" onclick="setAuthMode('register')">Register</button>
-      </div>
-
-      <!-- LOGIN FORM (Email OR Phone + Password) -->
-      <div id="formLogin">
-        <label for="loginIdentifier">Email ID or Phone Number (+91...)</label>
-        <input type="text" id="loginIdentifier" placeholder="you@gmail.com or +919876543210" />
-        <label for="loginPassword">Password</label>
-        <input type="password" id="loginPassword" placeholder="Enter your password" />
-        <button class="btn btn-like" style="margin-top:14px;" onclick="loginWithPassword()">Log In</button>
-      </div>
-
-      <!-- REGISTER FORM (Email OR Phone + Create Password -> OTP Verify) -->
-      <div id="formRegister" class="hidden">
-        <div id="regStep1">
-          <label for="regIdentifier">Email ID or Phone Number (+91...)</label>
-          <input type="text" id="regIdentifier" placeholder="you@gmail.com or +919876543210" />
-          <label for="regPassword">Create Password (min 6 characters)</label>
-          <input type="password" id="regPassword" placeholder="Choose a strong password" />
-          <button class="btn btn-like" style="margin-top:14px;" onclick="registerAccount()">Send OTP & Register</button>
-        </div>
-
-        <div id="regStep2" class="hidden">
-          <p class="meta">We sent a 6-digit OTP to <strong id="otpTargetLabel"></strong>. Enter it below to verify once.</p>
-          <label for="otpCode">6-Digit OTP Code</label>
-          <input type="text" id="otpCode" maxlength="6" placeholder="123456" />
-          <button class="btn btn-like" style="margin-top:14px;" onclick="verifySignupOtp()">Verify OTP & Log In</button>
-          <button class="btn btn-reject" style="margin-top:8px;" onclick="resetRegisterForm()">Back</button>
-        </div>
-      </div>
-
-      <p class="meta" id="authStatus" style="margin-top:10px;"></p>
+      <p class="meta">Casual dating, honest intentions, and real connections. Sign in instantly with your Gmail account—no OTP waiting.</p>
+      <button class="google-btn" onclick="signInWithGoogle()">
+        <span>🔵</span> Continue with Google
+      </button>
+      <p class="meta" id="authStatus" style="margin-top:12px; text-align:center;"></p>
     </div>
 
     <!-- ONBOARDING / PROFILE SETUP VIEW -->
     <div id="viewOnboarding" class="card hidden">
       <h2 style="margin-top:0;">Create Your Profile</h2>
-      <p class="meta">Upload a clear photo showing your face. Your phone number stays private.</p>
-
-      <label for="profPhoto">Profile Photo (Must clearly show your face) *</label>
-      <input type="file" id="profPhoto" accept="image/*" onchange="previewPhoto(this)" />
-      <img id="photoPreview" class="photo-preview" alt="Face photo preview" />
+      <p class="meta">Complete your profile to start matching. A clear face photo is required.</p>
 
       <label for="profName">Full Name *</label>
       <input type="text" id="profName" placeholder="e.g., Aarav" />
 
       <div style="display:flex; gap:10px;">
         <div style="flex:1;">
+          <label for="profDob">Date of Birth *</label>
+          <input type="date" id="profDob" onchange="autoCalcAge()" />
+        </div>
+        <div style="flex:0.7;">
           <label for="profAge">Age (18+) *</label>
           <input type="number" id="profAge" min="18" max="99" placeholder="24" />
+        </div>
+      </div>
+
+      <div style="display:flex; gap:10px;">
+        <div style="flex:1;">
+          <label for="profCity">Location / City *</label>
+          <input type="text" id="profCity" placeholder="e.g., Mangaluru" />
         </div>
         <div style="flex:1;">
           <label for="profGender">Gender *</label>
@@ -207,16 +191,30 @@
         </div>
       </div>
 
-      <label for="profCity">Location / City *</label>
-      <input type="text" id="profCity" placeholder="e.g., Mangaluru" />
+      <label for="profBio">Bio (write anything about yourself)</label>
+      <textarea id="profBio" placeholder="Coffee, late-night drives, weekend plans..."></textarea>
 
-      <label for="profBio">Short Bio</label>
-      <textarea id="profBio" placeholder="Coffee, weekend treks, good conversations..."></textarea>
+      <label>Your Interests (pick a few)</label>
+      <div class="chips" id="interestsChips"></div>
 
-      <label for="profPhone">Phone Number (Kept Private) *</label>
+      <label for="profLookingFor">What are you looking for? *</label>
+      <select id="profLookingFor">
+        <option value="">Select an option</option>
+        <option value="Casual Dating">Casual Dating</option>
+        <option value="Something Casual">Something Casual</option>
+        <option value="Dating">Dating</option>
+        <option value="Relationship">Relationship</option>
+        <option value="Open for Anything">Open for Anything</option>
+      </select>
+
+      <label for="profPhoto">Upload Photo (Compulsory — face must be clearly visible) *</label>
+      <input type="file" id="profPhoto" accept="image/*" onchange="previewPhoto(this)" />
+      <img id="photoPreview" class="photo-preview" alt="Face photo preview" />
+
+      <label for="profPhone">Phone Number (Kept Private — unlocked only on Match + Premium) *</label>
       <input type="tel" id="profPhone" placeholder="+91 98765 43210" />
 
-      <button class="btn btn-like" id="saveProfileBtn" style="margin-top:14px;" onclick="saveProfile()">Save & Start Matching</button>
+      <button class="btn btn-like" id="saveProfileBtn" style="margin-top:16px;" onclick="saveProfile()">Save Profile & Start Matching</button>
     </div>
 
     <!-- MAIN APP NAV -->
@@ -230,16 +228,20 @@
     <!-- DISCOVER VIEW -->
     <div id="viewDiscover" class="card hidden"></div>
 
-    <!-- MATCHES VIEW -->
+    <!-- MATCHES & REQUESTS VIEW -->
     <div id="viewMatches" class="card hidden">
-      <h3 style="margin-top:0;">Your Mutual Matches</h3>
+      <h3 style="margin-top:0;">Mutual Matches</h3>
       <div id="matchesList"></div>
+      <div id="requestsSection" class="hidden" style="margin-top:16px;">
+        <h3 style="margin:0 0 8px;">Message Requests (Accept to Chat)</h3>
+        <div id="requestsList"></div>
+      </div>
     </div>
 
     <!-- MESSENGER VIEW -->
     <div id="viewChat" class="card hidden">
       <div id="chatEmpty" class="meta" style="text-align:center;">
-        Select a mutual match from the <strong>Matches</strong> tab to start messaging.
+        Pick a mutual match from <strong>Matches</strong> to chat.
       </div>
       <div id="chatActive" class="hidden">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
@@ -259,7 +261,7 @@
       <h3 style="margin-top:0;">MEET Premium</h3>
       <p class="meta">Unlock the private phone numbers of people you have mutually matched with.</p>
       <p class="meta" id="premiumStatusText">Current plan: Free</p>
-      <p class="meta">While testing, set <code>is_premium = true</code> for your user in Supabase → <strong>Table Editor → subscriptions</strong>.</p>
+      <p class="meta">While testing, set <code>is_premium = true</code> in Supabase → <strong>Table Editor → subscriptions</strong>.</p>
     </div>
   </div>
 
@@ -269,6 +271,11 @@
     const SUPABASE_URL = "https://bpaxwtqdxtlnlkzarocr.supabase.co";
     const SUPABASE_ANON_KEY = "sb_publishable_uOGTTDdYk-VF69txhcBjIA_QBAAPeBZ";
     const DAILY_LIMIT = 10;
+
+    const INTEREST_OPTIONS = [
+      "Coffee", "Travel", "Music", "Gym", "Movies", "Foodie",
+      "Night Drives", "Gaming", "Beaches", "Books", "Photography", "Parties"
+    ];
 
     const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
@@ -280,8 +287,7 @@
     let searchQuery = "";
     let selectedCity = "all";
     let matches = [];
-    let pendingTarget = "";
-    let pendingIsPhone = false;
+    let selectedInterests = new Set();
     let activeChatPartner = null;
     let chatPollTimer = null;
 
@@ -293,104 +299,47 @@
       setTimeout(() => t.style.display = "none", 2800);
     }
 
-    function isPhoneInput(val) {
-      return /^\+?[0-9\s\-]{8,15}$/.test(val.trim());
+    function renderInterestChips() {
+      const container = document.getElementById("interestsChips");
+      container.innerHTML = INTEREST_OPTIONS.map(item => `
+        <span class="chip ${selectedInterests.has(item) ? "selected" : ""}" onclick="toggleInterest('${item}')">${item}</span>
+      `).join("");
     }
 
-    function setAuthMode(mode) {
-      document.getElementById("authTabLogin").classList.toggle("active", mode === "login");
-      document.getElementById("authTabRegister").classList.toggle("active", mode === "register");
-      document.getElementById("formLogin").classList.toggle("hidden", mode !== "login");
-      document.getElementById("formRegister").classList.toggle("hidden", mode !== "register");
-      document.getElementById("authStatus").textContent = "";
+    function toggleInterest(item) {
+      if (selectedInterests.has(item)) selectedInterests.delete(item);
+      else selectedInterests.add(item);
+      renderInterestChips();
     }
 
-    function resetRegisterForm() {
-      document.getElementById("regStep1").classList.remove("hidden");
-      document.getElementById("regStep2").classList.add("hidden");
-      document.getElementById("authStatus").textContent = "";
+    function autoCalcAge() {
+      const dobVal = document.getElementById("profDob").value;
+      if (!dobVal) return;
+      const dob = new Date(dobVal);
+      const today = new Date();
+      let age = today.getFullYear() - dob.getFullYear();
+      const m = today.getMonth() - dob.getMonth();
+      if (m < 0 || (m === 0 && today.getDate() < dob.getDate())) age--;
+      if (age >= 0) document.getElementById("profAge").value = age;
     }
 
-    async function loginWithPassword() {
-      const identifier = document.getElementById("loginIdentifier").value.trim();
-      const password = document.getElementById("loginPassword").value;
-      if (!identifier || !password) return showToast("Enter email/phone and password", true);
-
+    async function signInWithGoogle() {
       const status = document.getElementById("authStatus");
-      status.textContent = "Logging in...";
-
-      const creds = isPhoneInput(identifier)
-        ? { phone: identifier.replace(/\s+/g, ""), password }
-        : { email: identifier, password };
-
-      const { error } = await sb.auth.signInWithPassword(creds);
+      status.textContent = "Redirecting to Google...";
+      const { error } = await sb.auth.signInWithOAuth({
+        provider: "google",
+        options: { redirectTo: window.location.origin + window.location.pathname }
+      });
       if (error) {
         status.textContent = error.message;
-        return showToast(error.message, true);
+        showToast(error.message, true);
       }
-      status.textContent = "";
-      init();
-    }
-
-    async function registerAccount() {
-      const identifier = document.getElementById("regIdentifier").value.trim();
-      const password = document.getElementById("regPassword").value;
-      if (!identifier || password.length < 6) {
-        return showToast("Enter a valid email/phone and password (6+ chars)", true);
-      }
-
-      const status = document.getElementById("authStatus");
-      status.textContent = "Sending OTP...";
-
-      pendingIsPhone = isPhoneInput(identifier);
-      pendingTarget = pendingIsPhone ? identifier.replace(/\s+/g, "") : identifier;
-
-      const payload = pendingIsPhone
-        ? { phone: pendingTarget, password }
-        : { email: pendingTarget, password };
-
-      const { error } = await sb.auth.signUp(payload);
-      if (error) {
-        status.textContent = error.message;
-        return showToast(error.message, true);
-      }
-
-      document.getElementById("otpTargetLabel").textContent = pendingTarget;
-      document.getElementById("regStep1").classList.add("hidden");
-      document.getElementById("regStep2").classList.remove("hidden");
-      status.textContent = pendingIsPhone
-        ? "Enter the 6-digit SMS OTP sent to your phone."
-        : "Check your email inbox (and spam folder) for the 6-digit OTP.";
-    }
-
-    async function verifySignupOtp() {
-      const token = document.getElementById("otpCode").value.trim();
-      if (!token) return showToast("Enter the 6-digit OTP", true);
-
-      const status = document.getElementById("authStatus");
-      status.textContent = "Verifying OTP...";
-
-      const payload = pendingIsPhone
-        ? { phone: pendingTarget, token, type: "sms" }
-        : { email: pendingTarget, token, type: "signup" };
-
-      const { error } = await sb.auth.verifyOtp(payload);
-      if (error) {
-        status.textContent = error.message;
-        return showToast(error.message, true);
-      }
-      status.textContent = "";
-      showToast("Verified! Welcome to MEET.");
-      init();
     }
 
     function previewPhoto(input) {
       const file = input.files?.[0];
       const img = document.getElementById("photoPreview");
-      if (!file) {
-        img.style.display = "none";
-        return;
-      }
+      if (!file) { img.style.display = "none"; return; }
       img.src = URL.createObjectURL(file);
       img.style.display = "block";
     }
@@ -411,7 +360,10 @@
       }
 
       if (screen === "auth") document.getElementById("viewAuth").classList.remove("hidden");
-      if (screen === "onboarding") document.getElementById("viewOnboarding").classList.remove("hidden");
+      if (screen === "onboarding") {
+        renderInterestChips();
+        document.getElementById("viewOnboarding").classList.remove("hidden");
+      }
       if (screen === "discover") document.getElementById("viewDiscover").classList.remove("hidden");
       if (screen === "matches") document.getElementById("viewMatches").classList.remove("hidden");
       if (screen === "chat") document.getElementById("viewChat").classList.remove("hidden");
@@ -435,17 +387,11 @@
       }
     }
 
-    function renderAvatarHtml(p, isLarge = false) {
-      if (p.photo_url) {
-        return `<img src="${p.photo_url}" alt="${p.name}" />`;
-      }
-      return p.avatar_emoji || "🙂";
+    function renderAvatarHtml(p) {
+      return p.photo_url ? `<img src="${p.photo_url}" alt="${p.name}" />` : (p.avatar_emoji || "🙂");
     }
 
-    function setDiscoverMode(mode) {
-      discoverMode = mode;
-      renderDiscover();
-    }
+    function setDiscoverMode(mode) { discoverMode = mode; renderDiscover(); }
 
     function getFilteredProfiles() {
       const q = searchQuery.trim().toLowerCase();
@@ -455,9 +401,19 @@
           !q ||
           (p.name || "").toLowerCase().includes(q) ||
           (p.bio || "").toLowerCase().includes(q) ||
+          (p.looking_for || "").toLowerCase().includes(q) ||
           (p.city || "").toLowerCase().includes(q);
         return matchesCity && matchesSearch;
       });
+    }
+
+    function renderTags(p) {
+      let html = "";
+      if (p.looking_for) html += `<span class="tag">${p.looking_for}</span>`;
+      if (Array.isArray(p.interests)) {
+        html += p.interests.slice(0, 4).map(i => `<span class="tag">${i}</span>`).join("");
+      }
+      return html ? `<div style="margin-top:6px;">${html}</div>` : "";
     }
 
     function renderProfileCards() {
@@ -467,9 +423,7 @@
 
       const filtered = getFilteredProfiles();
       const likesLeft = Math.max(0, DAILY_LIMIT - likesUsedToday);
-      if (countEl) {
-        countEl.textContent = `${filtered.length} profile${filtered.length === 1 ? "" : "s"} shown`;
-      }
+      if (countEl) countEl.textContent = `${filtered.length} profile${filtered.length === 1 ? "" : "s"} shown`;
 
       if (filtered.length === 0) {
         grid.innerHTML = `<p class="meta" style="text-align:center;">No profiles match your search or city filter.</p>`;
@@ -485,12 +439,12 @@
               <div class="meta" style="margin:2px 0 0;">${p.gender ? p.gender + " • " : ""}${p.city}</div>
             </div>
           </div>
-          <p class="meta" style="margin:10px 0 0;">${p.bio || ""}</p>
+          ${renderTags(p)}
+          <p class="meta" style="margin:8px 0 0;">${p.bio || ""}</p>
           <div class="actions">
-            <button class="btn btn-reject" onclick="handleSwipe('${p.id}', false)">✕ Reject</button>
-            <button class="btn btn-like" ${likesLeft <= 0 ? "disabled" : ""} onclick="handleSwipe('${p.id}', true)">
-              ${likesLeft <= 0 ? "Limit Reached" : "♥ Like"}
-            </button>
+            <button class="btn btn-reject" onclick="handleSwipe('${p.id}', false)">✕ Pass</button>
+            <button class="btn btn-like" ${likesLeft <= 0 ? "disabled" : ""} onclick="handleSwipe('${p.id}', true)">♥ Like</button>
+            <button class="btn btn-msg" onclick="sendPersonalIntro('${p.id}', '${p.name.replace(/'/g, "\\'")}')">💬 Msg</button>
           </div>
         </div>
       `).join("");
@@ -514,23 +468,25 @@
       await sb.auth.signOut();
       currentUser = null;
       activeChatPartner = null;
-      resetRegisterForm();
-      setAuthMode("login");
       showScreen("auth");
     }
 
     async function saveProfile() {
       const name = document.getElementById("profName").value.trim();
+      const dob = document.getElementById("profDob").value;
       const age = parseInt(document.getElementById("profAge").value, 10);
-      const gender = document.getElementById("profGender").value;
       const city = document.getElementById("profCity").value.trim();
+      const gender = document.getElementById("profGender").value;
       const bio = document.getElementById("profBio").value.trim();
+      const looking_for = document.getElementById("profLookingFor").value;
       const phone = document.getElementById("profPhone").value.trim();
       const photoFile = document.getElementById("profPhoto").files?.[0];
 
-      if (!photoFile) return showToast("Please upload a clear face photo", true);
-      if (!name || !age || age < 18 || !gender || !city || !phone) {
+      if (!name || !dob || !age || age < 18 || !city || !gender || !looking_for || !phone) {
         return showToast("Fill in all required fields (18+)", true);
+      }
+      if (!photoFile) {
+        return showToast("Please upload a clear face photo (compulsory)", true);
       }
 
       const btn = document.getElementById("saveProfileBtn");
@@ -542,7 +498,7 @@
       const { error: upErr } = await sb.storage.from("profile-photos").upload(filePath, photoFile, { upsert: true });
       if (upErr) {
         btn.disabled = false;
-        btn.textContent = "Save & Start Matching";
+        btn.textContent = "Save Profile & Start Matching";
         return showToast("Photo upload failed: " + upErr.message, true);
       }
 
@@ -550,11 +506,15 @@
       const photo_url = pubData.publicUrl;
 
       const { error: pErr } = await sb.from("profiles").upsert({
-        id: currentUser.id, name, age, gender, city, bio, photo_url
+        id: currentUser.id,
+        name, dob, age, city, gender, bio,
+        interests: Array.from(selectedInterests),
+        looking_for,
+        photo_url
       });
       if (pErr) {
         btn.disabled = false;
-        btn.textContent = "Save & Start Matching";
+        btn.textContent = "Save Profile & Start Matching";
         return showToast(pErr.message, true);
       }
 
@@ -563,37 +523,29 @@
       });
       if (cErr) {
         btn.disabled = false;
-        btn.textContent = "Save & Start Matching";
+        btn.textContent = "Save Profile & Start Matching";
         return showToast(cErr.message, true);
       }
 
-      showToast("Profile saved!");
+      showToast("Profile saved! Welcome to MEET.");
       await loadAppData();
       switchTab("discover");
     }
 
     async function loadAppData() {
       const { data: sub } = await sb
-        .from("subscriptions")
-        .select("is_premium")
-        .eq("user_id", currentUser.id)
-        .maybeSingle();
+        .from("subscriptions").select("is_premium").eq("user_id", currentUser.id).maybeSingle();
       isPremium = Boolean(sub?.is_premium);
 
       const startOfDay = new Date();
       startOfDay.setHours(0, 0, 0, 0);
       const { count } = await sb
-        .from("swipes")
-        .select("*", { count: "exact", head: true })
-        .eq("swiper_id", currentUser.id)
-        .eq("liked", true)
-        .gte("created_at", startOfDay.toISOString());
+        .from("swipes").select("*", { count: "exact", head: true })
+        .eq("swiper_id", currentUser.id).eq("liked", true).gte("created_at", startOfDay.toISOString());
       likesUsedToday = count || 0;
 
       const { data: mySwipes } = await sb
-        .from("swipes")
-        .select("target_id")
-        .eq("swiper_id", currentUser.id);
+        .from("swipes").select("target_id").eq("swiper_id", currentUser.id);
       const swipedIds = new Set((mySwipes || []).map(s => s.target_id));
       swipedIds.add(currentUser.id);
 
@@ -625,22 +577,15 @@
 
       if (discoverMode === "list") {
         const cities = [...new Set(discoverQueue.map(p => (p.city || "").trim()).filter(Boolean))].sort();
-        if (selectedCity !== "all" && !cities.some(c => c.toLowerCase() === selectedCity.toLowerCase())) {
-          selectedCity = "all";
-        }
         const cityOptions = [`<option value="all">All Cities</option>`]
           .concat(cities.map(c => `<option value="${c}" ${selectedCity.toLowerCase() === c.toLowerCase() ? "selected" : ""}>${c}</option>`))
           .join("");
-
         const filtersHtml = `
           <div class="filters-bar">
-            <input type="text" id="searchInput" placeholder="Search name or bio..." value="${searchQuery.replace(/"/g, "&quot;")}" oninput="onSearchInput(this.value)" />
-            <select id="cityFilter" onchange="onCityChange(this.value)">
-              ${cityOptions}
-            </select>
+            <input type="text" id="searchInput" placeholder="Search name, bio, intent..." value="${searchQuery.replace(/"/g, "&quot;")}" oninput="onSearchInput(this.value)" />
+            <select id="cityFilter" onchange="onCityChange(this.value)">${cityOptions}</select>
           </div>
         `;
-
         container.innerHTML = toolbarHtml + filtersHtml + `<div class="profiles-grid" id="profilesGrid"></div>`;
         renderProfileCards();
         return;
@@ -648,40 +593,53 @@
 
       const next = discoverQueue[0];
       container.innerHTML = toolbarHtml + `
-        <div class="avatar">${renderAvatarHtml(next, true)}</div>
+        <div class="avatar">${renderAvatarHtml(next)}</div>
         <h2 style="margin:0;">${next.name}, ${next.age}</h2>
-        <div class="meta">${next.gender ? next.gender + " • " : ""}${next.city} • Match to chat</div>
-        <p style="margin:0;">${next.bio || ""}</p>
+        <div class="meta">${next.gender ? next.gender + " • " : ""}${next.city}</div>
+        ${renderTags(next)}
+        <p style="margin:10px 0 0;">${next.bio || ""}</p>
         <div class="actions">
-          <button class="btn btn-reject" onclick="handleSwipe('${next.id}', false)">✕ Reject</button>
+          <button class="btn btn-reject" onclick="handleSwipe('${next.id}', false)">✕ Pass</button>
           <button class="btn btn-like" ${likesLeft <= 0 ? "disabled" : ""} onclick="handleSwipe('${next.id}', true)">
             ${likesLeft <= 0 ? "Limit Reached" : "♥ Like"}
           </button>
+          <button class="btn btn-msg" onclick="sendPersonalIntro('${next.id}', '${next.name.replace(/'/g, "\\'")}')">💬 Msg</button>
         </div>
-        ${likesLeft <= 0 ? `<p class="meta" style="text-align:center;margin-top:10px;">Come back tomorrow for 10 fresh likes!</p>` : ""}
       `;
+    }
+
+    async function sendPersonalIntro(targetId, targetName) {
+      const msg = prompt(`Send a personal message request to ${targetName}:`);
+      if (!msg || !msg.trim()) return;
+
+      const { error } = await sb.from("messages").insert({
+        sender_id: currentUser.id,
+        receiver_id: targetId,
+        body: msg.trim()
+      });
+      if (error) return showToast(error.message, true);
+
+      // Also record a like so when they accept, it becomes a mutual match
+      await handleSwipe(targetId, true);
+      showToast(`Message request sent to ${targetName}!`);
     }
 
     async function handleSwipe(targetId, liked) {
       if (liked && likesUsedToday >= DAILY_LIMIT) return;
 
-      const { error } = await sb.from("swipes").insert({
-        swiper_id: currentUser.id, target_id: targetId, liked
-      });
+      const { error } = await sb.from("swipes").upsert(
+        { swiper_id: currentUser.id, target_id: targetId, liked },
+        { onConflict: "swiper_id,target_id" }
+      );
       if (error) return showToast(error.message, true);
 
       if (liked) {
         likesUsedToday++;
         const { data: reciprocal } = await sb
-          .from("swipes")
-          .select("id")
-          .eq("swiper_id", targetId)
-          .eq("target_id", currentUser.id)
-          .eq("liked", true)
-          .maybeSingle();
-
+          .from("swipes").select("id")
+          .eq("swiper_id", targetId).eq("target_id", currentUser.id).eq("liked", true).maybeSingle();
         if (reciprocal) {
-          showToast("It's a Mutual Match! You can message now 🎉");
+          showToast("It's a Mutual Match! You can chat now 🎉");
           await loadMatches();
         }
       }
@@ -692,57 +650,81 @@
     }
 
     async function loadMatches() {
-      const { data: iLiked } = await sb
-        .from("swipes")
-        .select("target_id")
-        .eq("swiper_id", currentUser.id)
-        .eq("liked", true);
-      const { data: likedMe } = await sb
-        .from("swipes")
-        .select("swiper_id")
-        .eq("target_id", currentUser.id)
-        .eq("liked", true);
+      const { data: iLiked } = await sb.from("swipes").select("target_id").eq("swiper_id", currentUser.id).eq("liked", true);
+      const { data: likedMe } = await sb.from("swipes").select("swiper_id").eq("target_id", currentUser.id).eq("liked", true);
 
       const iLikedSet = new Set((iLiked || []).map(r => r.target_id));
       const mutualIds = (likedMe || []).map(r => r.swiper_id).filter(id => iLikedSet.has(id));
+      const pendingRequestIds = (likedMe || []).map(r => r.swiper_id).filter(id => !iLikedSet.has(id));
 
-      if (mutualIds.length === 0) {
-        matches = [];
-      } else {
-        const { data: matchedProfiles } = await sb
-          .from("profiles")
-          .select("*")
-          .in("id", mutualIds);
+      if (mutualIds.length === 0) matches = [];
+      else {
+        const { data: matchedProfiles } = await sb.from("profiles").select("*").in("id", mutualIds);
         matches = matchedProfiles || [];
       }
 
+      // Load message requests (people who liked/messaged you that you haven't accepted yet)
+      let requests = [];
+      if (pendingRequestIds.length > 0) {
+        const { data: reqProfiles } = await sb.from("profiles").select("*").in("id", pendingRequestIds);
+        requests = reqProfiles || [];
+      }
+
       renderHeader();
-      renderMatches();
+      renderMatches(requests);
     }
 
-    function renderMatches() {
+    function renderMatches(requests = []) {
       const list = document.getElementById("matchesList");
       if (matches.length === 0) {
         list.innerHTML = `<p class="meta">No mutual matches yet. Like someone in Discover!</p>`;
-        return;
-      }
-
-      list.innerHTML = matches.map(m => `
-        <div class="match-item">
-          <div class="tile-head">
-            <div class="tile-emoji">${renderAvatarHtml(m)}</div>
-            <div>
-              <strong>${m.name}, ${m.age}</strong>
-              <div class="meta" style="margin:2px 0 0;">${m.gender ? m.gender + " • " : ""}${m.city}</div>
+      } else {
+        list.innerHTML = matches.map(m => `
+          <div class="match-item">
+            <div class="tile-head">
+              <div class="tile-emoji">${renderAvatarHtml(m)}</div>
+              <div>
+                <strong>${m.name}, ${m.age}</strong>
+                <div class="meta" style="margin:2px 0 0;">${m.looking_for || m.city}</div>
+              </div>
+            </div>
+            <div class="phone" id="phone-${m.id}">🔒 Phone locked</div>
+            <div class="actions">
+              <button class="btn btn-msg" onclick="openChat('${m.id}', '${m.name.replace(/'/g, "\\'")}')">💬 Chat</button>
+              <button class="btn btn-gold" style="margin-top:0;" onclick="unlockPhone('${m.id}')">Unlock Phone</button>
             </div>
           </div>
-          <div class="phone" id="phone-${m.id}">🔒 Phone locked</div>
-          <div class="actions">
-            <button class="btn btn-msg" onclick="openChat('${m.id}', '${m.name.replace(/'/g, "\\'")}')">💬 Message</button>
-            <button class="btn btn-gold" style="margin-top:0;" onclick="unlockPhone('${m.id}')">Unlock Phone</button>
+        `).join("");
+      }
+
+      const reqSec = document.getElementById("requestsSection");
+      const reqList = document.getElementById("requestsList");
+      if (requests.length === 0) {
+        reqSec.classList.add("hidden");
+      } else {
+        reqSec.classList.remove("hidden");
+        reqList.innerHTML = requests.map(r => `
+          <div class="match-item">
+            <div class="tile-head">
+              <div class="tile-emoji">${renderAvatarHtml(r)}</div>
+              <div>
+                <strong>${r.name}, ${r.age}</strong>
+                <div class="meta" style="margin:2px 0 0;">Sent you a like / message request</div>
+              </div>
+            </div>
+            <div class="actions">
+              <button class="btn btn-reject" onclick="handleSwipe('${r.id}', false)">Ignore</button>
+              <button class="btn btn-msg" onclick="acceptRequest('${r.id}', '${r.name.replace(/'/g, "\\'")}')">Accept & Chat</button>
+            </div>
           </div>
-        </div>
-      `).join("");
+        `).join("");
+      }
+    }
+
+    async function acceptRequest(partnerId, partnerName) {
+      await handleSwipe(partnerId, true);
+      await loadMatches();
+      openChat(partnerId, partnerName);
     }
 
     async function openChat(partnerId, partnerName) {
@@ -765,8 +747,7 @@
       if (!activeChatPartner) return;
       const box = document.getElementById("chatBox");
       const { data, error } = await sb
-        .from("messages")
-        .select("*")
+        .from("messages").select("*")
         .or(`and(sender_id.eq.${currentUser.id},receiver_id.eq.${activeChatPartner.id}),and(sender_id.eq.${activeChatPartner.id},receiver_id.eq.${currentUser.id})`)
         .order("created_at", { ascending: true });
 
@@ -775,7 +756,6 @@
         box.innerHTML = `<p class="meta" style="text-align:center;margin:auto;">Say hi to ${activeChatPartner.name}!</p>`;
         return;
       }
-
       box.innerHTML = data.map(msg => `
         <div class="msg-bubble ${msg.sender_id === currentUser.id ? "msg-me" : "msg-them"}">
           ${msg.body.replace(/</g, "&lt;").replace(/>/g, "&gt;")}
@@ -789,21 +769,16 @@
       const input = document.getElementById("chatInput");
       const body = input.value.trim();
       if (!body) return;
-
       input.value = "";
       const { error } = await sb.from("messages").insert({
-        sender_id: currentUser.id,
-        receiver_id: activeChatPartner.id,
-        body
+        sender_id: currentUser.id, receiver_id: activeChatPartner.id, body
       });
       if (error) return showToast(error.message, true);
       loadMessages();
     }
 
     async function unlockPhone(targetUserId) {
-      const { data, error } = await sb.rpc("get_match_phone", {
-        target_user_id: targetUserId
-      });
+      const { data, error } = await sb.rpc("get_match_phone", { target_user_id: targetUserId });
       if (error) {
         showToast(error.message, true);
         if (error.message.toLowerCase().includes("premium")) switchTab("premium");
@@ -815,17 +790,9 @@
 
     async function init() {
       const { data: { session } } = await sb.auth.getSession();
-      if (!session) {
-        showScreen("auth");
-        return;
-      }
+      if (!session) { showScreen("auth"); return; }
       currentUser = session.user;
-      const { data: profile } = await sb
-        .from("profiles")
-        .select("id")
-        .eq("id", currentUser.id)
-        .maybeSingle();
-
+      const { data: profile } = await sb.from("profiles").select("id").eq("id", currentUser.id).maybeSingle();
       if (!profile) {
         showScreen("onboarding");
       } else {
