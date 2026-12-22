@@ -11,7 +11,7 @@
       --green: #10b981; --gold: #f59e0b; --text: #f8fafc; --muted: #94a3b8;
       --border: #334155;
     }
-    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    *, *::before, *::after { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
     body {
       margin: 0; background: var(--bg); color: var(--text);
       display: flex; justify-content: center; min-height: 100vh; padding: 16px;
@@ -234,7 +234,7 @@
       <label for="profPhone">Phone Number * (private — unlocked only for Premium matches)</label>
       <input type="tel" id="profPhone" maxlength="20" placeholder="+91 98765 43210" />
 
-      <button class="btn btn-like" id="saveProfileBtn" style="margin-top:16px;" data-act="save-profile">Save Profile & Start Matching</button>
+      <button class="btn btn-like" id="saveProfileBtn" style="margin-top:16px;" data-act="save-profile">Save Profile &amp; Start Matching</button>
       <button class="btn btn-reject hidden" id="cancelEditBtn" data-act="cancel-edit">Cancel</button>
     </div>
 
@@ -317,7 +317,6 @@
       "Night Drives", "Gaming", "Beaches", "Books", "Photography", "Parties"
     ];
 
-    // Capture what Google/Supabase sent back BEFORE the client cleans the URL
     const LANDING = (() => {
       const q = new URLSearchParams(window.location.search);
       const h = new URLSearchParams(window.location.hash.replace(/^#/, ""));
@@ -353,6 +352,7 @@
     let existingPhotoUrl = "";
     let previewUrl = null;
     let initRunning = false;
+    let pendingInit = false;
     let toastTimer = null;
     const profileCache = new Map();
     const unlockedPhones = new Map();
@@ -363,13 +363,11 @@
     // ---------------------------------------------------------------
     const $ = id => document.getElementById(id);
 
-    // Escape anything coming from the database before putting it in innerHTML
     function esc(s) {
       return String(s ?? "").replace(/[&<>"']/g, c =>
         ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
     }
 
-    // Only accept photos hosted in our own Supabase storage bucket
     function safePhotoUrl(u) {
       try {
         const url = new URL(u);
@@ -430,6 +428,12 @@
       $("profAge").value = age !== null && age >= 0 ? age : "";
     }
 
+    function todayStartIso() {
+      const d = new Date();
+      d.setHours(0, 0, 0, 0);
+      return d.toISOString();
+    }
+
     // ---------------------------------------------------------------
     // AUTH
     // ---------------------------------------------------------------
@@ -474,7 +478,6 @@
       showScreen("auth");
     }
 
-    // Show a problem on the login screen and keep it there (never bounce silently)
     function showInitError(msg) {
       console.error("MEET init error:", msg);
       showScreen("auth");
@@ -482,9 +485,8 @@
       if (currentUser) $("logoutBtn").classList.remove("hidden");
     }
 
-    let pendingInit = false;
     async function init() {
-      if (initRunning) { pendingInit = true; return; } // run again once the current run ends
+      if (initRunning) { pendingInit = true; return; }
       initRunning = true;
       try {
         const { data: { session }, error: sessErr } = await sb.auth.getSession();
@@ -520,7 +522,6 @@
 
     sb.auth.onAuthStateChange((event, session) => {
       if (event === "SIGNED_OUT") { resetState(); showScreen("auth"); return; }
-      // Only re-init when the user actually changed (this event also fires on tab refocus)
       if ((event === "SIGNED_IN" || event === "INITIAL_SESSION") && session?.user && session.user.id !== currentUser?.id) {
         setTimeout(init, 0);
       }
@@ -710,7 +711,6 @@
           oldPath = pathFromPhotoUrl(existingPhotoUrl);
         }
 
-        // Private data first (dob + phone are only visible to the owner)
         const { error: cErr } = await sb.from("private_contacts")
           .upsert({ user_id: currentUser.id, phone: phoneClean, dob }, { onConflict: "user_id" });
         if (cErr) throw cErr;
@@ -724,7 +724,7 @@
         }, { onConflict: "id" });
         if (pErr) throw pErr;
 
-        if (oldPath) sb.storage.from(PHOTO_BUCKET).remove([oldPath]); // best effort
+        if (oldPath) sb.storage.from(PHOTO_BUCKET).remove([oldPath]);
       } catch (err) {
         btn.disabled = false;
         btn.textContent = label;
@@ -741,7 +741,7 @@
 
     async function deleteAccount() {
       if (!confirm("Delete your account permanently? Your profile, matches and messages will be erased.")) return;
-      const typed = prompt('Type DELETE to confirm');
+      const typed = prompt("Type DELETE to confirm");
       if (typed !== "DELETE") return showToast("Account not deleted", true);
 
       try {
@@ -749,512 +749,465 @@
         if (files && files.length) {
           await sb.storage.from(PHOTO_BUCKET).remove(files.map(f => `${currentUser.id}/${f.name}`));
         }
-      } catch (e) { /* photos are best-effort */ }
+      } catch (_) {}
 
       const { error } = await sb.rpc("delete_my_account");
       if (error) return showToast(friendlyError(error), true);
-      try { await sb.auth.signOut(); } catch (e) {}
-      resetState();
-      showScreen("auth");
-      showToast("Your account was deleted");
+
+      showToast("Account deleted");
+      await signOut();
     }
 
     // ---------------------------------------------------------------
-    // DISCOVER
+    // APP DATA & DISCOVER
     // ---------------------------------------------------------------
-    function renderAvatarHtml(p) {
-      const url = safePhotoUrl(p.photo_url);
-      return url ? `<img src="${esc(url)}" alt="${esc(p.name)}" />` : esc(p.avatar_emoji || "🙂");
+    async function loadAppData() {
+      if (!currentUser) return;
+      const uid = currentUser.id;
+
+      const [subRes, likesRes, swipesRes, blocksRes, profilesRes] = await Promise.all([
+        sb.from("subscriptions").select("is_premium").eq("user_id", uid).maybeSingle(),
+        sb.from("swipes")
+          .select("id", { count: "exact", head: true })
+          .eq("swiper_id", uid)
+          .eq("action", "like")
+          .gte("created_at", todayStartIso()),
+        sb.from("swipes").select("target_id,action,intro_message").eq("swiper_id", uid),
+        sb.from("blocks").select("blocker_id,blocked_id").or(`blocker_id.eq.${uid},blocked_id.eq.${uid}`),
+        sb.from("profiles").select(PROFILE_COLS).neq("id", uid).limit(200)
+      ]);
+
+      isPremium = Boolean(subRes.data?.is_premium);
+      likesUsedToday = likesRes.count || 0;
+
+      const excluded = new Set([uid]);
+      (swipesRes.data || []).forEach(s => excluded.add(s.target_id));
+      (blocksRes.data || []).forEach(b => {
+        excluded.add(b.blocker_id);
+        excluded.add(b.blocked_id);
+      });
+
+      const candidates = (profilesRes.data || []).filter(p => !excluded.has(p.id));
+      cacheProfiles(candidates);
+      discoverQueue = candidates;
+
+      await loadMatches(true);
+      renderHeader();
     }
 
-    function renderTags(p) {
-      let html = "";
-      if (p.looking_for) html += `<span class="tag">${esc(p.looking_for)}</span>`;
-      if (Array.isArray(p.interests)) {
-        html += p.interests.slice(0, 4).map(i => `<span class="tag">${esc(i)}</span>`).join("");
-      }
-      return html ? `<div style="margin-top:6px;">${html}</div>` : "";
-    }
-
-    function safetyButtons(id) {
-      return `
-        <div class="small-actions">
-          <button class="btn-ghost" data-act="report" data-id="${esc(id)}">Report</button>
-          <button class="btn-ghost" data-act="block" data-id="${esc(id)}">Block</button>
-        </div>`;
-    }
-
-    function swipeButtons(p) {
-      const left = Math.max(0, DAILY_LIMIT - likesUsedToday);
-      const id = esc(p.id);
-      return `
-        <div class="actions">
-          <button class="btn btn-reject" data-act="pass" data-id="${id}">✕ Pass</button>
-          <button class="btn btn-like" data-act="like" data-id="${id}" ${left <= 0 ? "disabled" : ""}>${left <= 0 ? "Limit reached" : "♥ Like"}</button>
-          <button class="btn btn-msg" data-act="intro" data-id="${id}" ${left <= 0 ? "disabled" : ""}>💬 Msg</button>
-        </div>
-        ${safetyButtons(p.id)}`;
-    }
-
-    function getFilteredProfiles() {
+    function filteredDiscoverQueue() {
       const q = searchQuery.trim().toLowerCase();
       return discoverQueue.filter(p => {
-        const cityOk = selectedCity === "all" || (p.city || "").toLowerCase() === selectedCity.toLowerCase();
-        const genderOk = selectedGender === "all" || p.gender === selectedGender;
-        const searchOk = !q ||
-          (p.name || "").toLowerCase().includes(q) ||
-          (p.bio || "").toLowerCase().includes(q) ||
-          (p.looking_for || "").toLowerCase().includes(q) ||
-          (p.city || "").toLowerCase().includes(q);
-        return cityOk && genderOk && searchOk;
+        if (selectedCity !== "all" && (p.city || "") !== selectedCity) return false;
+        if (selectedGender !== "all" && (p.gender || "") !== selectedGender) return false;
+        if (!q) return true;
+        const hay = [p.name, p.city, p.bio, p.looking_for, ...(p.interests || [])].join(" ").toLowerCase();
+        return hay.includes(q);
       });
     }
 
-    function renderProfileCards() {
-      const grid = $("profilesGrid");
-      const countEl = $("discoverCount");
-      if (!grid) return;
-      const filtered = getFilteredProfiles();
-      if (countEl) countEl.textContent = `${filtered.length} profile${filtered.length === 1 ? "" : "s"} shown`;
-
-      if (filtered.length === 0) {
-        grid.innerHTML = `<p class="meta" style="text-align:center;">No profiles match your search or filters.</p>`;
-        return;
-      }
-      grid.innerHTML = filtered.map(p => `
-        <div class="profile-tile">
-          <div class="tile-head">
-            <div class="tile-emoji">${renderAvatarHtml(p)}</div>
-            <div>
-              <strong>${esc(p.name)}, ${esc(p.age)}</strong>
-              <div class="meta" style="margin:2px 0 0;">${p.gender ? esc(p.gender) + " • " : ""}${esc(p.city)}</div>
-            </div>
-          </div>
-          ${renderTags(p)}
-          <p class="meta bio" style="margin:8px 0 0;">${esc(p.bio || "")}</p>
-          ${swipeButtons(p)}
-        </div>
-      `).join("");
+    function renderProfileMedia(profile) {
+      const safe = safePhotoUrl(profile.photo_url);
+      if (safe) return `<img src="${esc(safe)}" alt="${esc(profile.name)}" loading="lazy" />`;
+      return "🙂";
     }
 
     function renderDiscover() {
-      const container = $("viewDiscover");
+      const root = $("viewDiscover");
+      const cities = Array.from(new Set(discoverQueue.map(p => p.city).filter(Boolean))).sort();
+      const genders = Array.from(new Set(discoverQueue.map(p => p.gender).filter(Boolean))).sort();
+      const queue = filteredDiscoverQueue();
 
       const toolbarHtml = `
         <div class="toolbar">
-          <span class="meta" id="discoverCount" style="margin:0;">${discoverQueue.length} profile${discoverQueue.length === 1 ? "" : "s"} available</span>
+          <strong>Discover (${queue.length})</strong>
           <div class="toggle-group">
-            <button class="toggle-btn ${discoverMode === "card" ? "active" : ""}" data-act="mode" data-mode="card">Card</button>
-            <button class="toggle-btn ${discoverMode === "list" ? "active" : ""}" data-act="mode" data-mode="list">All Profiles</button>
+            <button class="toggle-btn ${discoverMode === "card" ? "active" : ""}" data-act="discover-mode" data-mode="card">Card</button>
+            <button class="toggle-btn ${discoverMode === "list" ? "active" : ""}" data-act="discover-mode" data-mode="list">List</button>
           </div>
-        </div>`;
+        </div>
+        <div class="filters-bar">
+          <input type="search" id="discoverSearch" value="${esc(searchQuery)}" placeholder="Search name, city, vibe..." />
+          <select id="discoverCity">
+            <option value="all">All cities</option>
+            ${cities.map(c => `<option value="${esc(c)}" ${selectedCity === c ? "selected" : ""}>${esc(c)}</option>`).join("")}
+          </select>
+          <select id="discoverGender">
+            <option value="all">All</option>
+            ${genders.map(g => `<option value="${esc(g)}" ${selectedGender === g ? "selected" : ""}>${esc(g)}</option>`).join("")}
+          </select>
+        </div>
+      `;
 
-      if (discoverQueue.length === 0) {
-        container.innerHTML = toolbarHtml + `
-          <p class="meta" style="text-align:center;">No new profiles right now. Share the link to invite more people!</p>
-          <button class="btn btn-msg" data-act="refresh">Refresh</button>`;
+      if (!queue.length) {
+        root.innerHTML = toolbarHtml + `
+          <div class="meta" style="text-align:center; padding:24px 8px;">
+            No more profiles match right now. Try clearing filters or check back later.
+          </div>
+        `;
         return;
       }
+
+      const likeDisabled = likesUsedToday >= DAILY_LIMIT ? "disabled" : "";
 
       if (discoverMode === "list") {
-        const cities = [...new Set(discoverQueue.map(p => (p.city || "").trim()).filter(Boolean))].sort();
-        if (selectedCity !== "all" && !cities.some(c => c.toLowerCase() === selectedCity.toLowerCase())) {
-          selectedCity = "all";
-        }
-        const cityOptions = [`<option value="all">All Cities</option>`]
-          .concat(cities.map(c => `<option value="${esc(c)}" ${selectedCity.toLowerCase() === c.toLowerCase() ? "selected" : ""}>${esc(c)}</option>`))
-          .join("");
-        const genderOptions = ["all", "Male", "Female", "Non-binary", "Other"]
-          .map(g => `<option value="${esc(g)}" ${selectedGender === g ? "selected" : ""}>${g === "all" ? "All Genders" : esc(g)}</option>`)
-          .join("");
-        container.innerHTML = toolbarHtml + `
-          <div class="filters-bar">
-            <input type="text" id="searchInput" placeholder="Search name, bio, intent..." value="${esc(searchQuery)}" />
-            <select id="cityFilter">${cityOptions}</select>
-            <select id="genderFilter">${genderOptions}</select>
+        root.innerHTML = toolbarHtml + `
+          <div class="profiles-grid">
+            ${queue.map(p => `
+              <div class="profile-tile">
+                <div class="tile-head">
+                  <div class="tile-emoji">${renderProfileMedia(p)}</div>
+                  <div style="min-width:0; flex:1;">
+                    <strong>${esc(p.name)}</strong>, ${esc(p.age)}
+                    <div class="meta" style="margin:2px 0 0;">${esc(p.city)} · ${esc(p.gender)} · ${esc(p.looking_for)}</div>
+                  </div>
+                </div>
+                ${p.bio ? `<p class="meta bio">${esc(p.bio)}</p>` : ""}
+                <div>${(p.interests || []).map(i => `<span class="tag">${esc(i)}</span>`).join("")}</div>
+                <div class="actions">
+                  <button class="btn btn-reject" data-act="swipe" data-dir="reject" data-uid="${esc(p.id)}">Pass</button>
+                  <button class="btn btn-like" ${likeDisabled} data-act="swipe" data-dir="like" data-uid="${esc(p.id)}">Like</button>
+                </div>
+              </div>
+            `).join("")}
           </div>
-          <div class="profiles-grid" id="profilesGrid"></div>`;
-        renderProfileCards();
+        `;
         return;
       }
 
-      const next = discoverQueue[0];
-      container.innerHTML = toolbarHtml + `
-        <div class="avatar">${renderAvatarHtml(next)}</div>
-        <h2 style="margin:0;">${esc(next.name)}, ${esc(next.age)}</h2>
-        <div class="meta">${next.gender ? esc(next.gender) + " • " : ""}${esc(next.city)}</div>
-        ${renderTags(next)}
-        <p class="bio" style="margin:10px 0 0;">${esc(next.bio || "")}</p>
-        ${swipeButtons(next)}`;
+      const p = queue[0];
+      root.innerHTML = toolbarHtml + `
+        <div class="avatar">${renderProfileMedia(p)}</div>
+        <div style="display:flex; justify-content:space-between; align-items:baseline; gap:8px;">
+          <h3 style="margin:0;">${esc(p.name)}, ${esc(p.age)}</h3>
+          <span class="badge">${esc(p.looking_for)}</span>
+        </div>
+        <div class="meta">${esc(p.city)} · ${esc(p.gender)}</div>
+        ${p.bio ? `<p class="meta bio">${esc(p.bio)}</p>` : ""}
+        <div>${(p.interests || []).map(i => `<span class="tag">${esc(i)}</span>`).join("")}</div>
+        <label for="introInput">Optional opening note (sent with Like)</label>
+        <input type="text" id="introInput" maxlength="160" placeholder="Coffee at 6 or beach walk?" />
+        <div class="actions">
+          <button class="btn btn-reject" data-act="swipe" data-dir="reject" data-uid="${esc(p.id)}">Pass</button>
+          <button class="btn btn-like" ${likeDisabled} data-act="swipe" data-dir="like" data-uid="${esc(p.id)}">Like</button>
+        </div>
+      `;
     }
 
-    async function refreshDiscover() {
-      const { data, error } = await sb.rpc("get_discover", { p_limit: 100 });
-      if (error) return showToast(friendlyError(error), true);
-      discoverQueue = data || [];
-      cacheProfiles(discoverQueue);
-      if (currentScreen === "discover") renderDiscover();
-    }
-
-    async function refreshLikes() {
-      const { data } = await sb.rpc("likes_used_today");
-      likesUsedToday = Number(data) || 0;
-      renderHeader();
-    }
-
-    async function loadAppData() {
-      const [subRes, likesRes, discRes] = await Promise.all([
-        sb.from("subscriptions").select("is_premium").eq("user_id", currentUser.id).maybeSingle(),
-        sb.rpc("likes_used_today"),
-        sb.rpc("get_discover", { p_limit: 100 })
-      ]);
-      isPremium = Boolean(subRes.data?.is_premium);
-      likesUsedToday = Number(likesRes.data) || 0;
-      if (discRes.error) {
-        console.error("get_discover failed:", discRes.error);
-        showToast("Could not load profiles: " + discRes.error.message, true);
+    async function handleSwipe(targetId, action) {
+      if (!currentUser) return;
+      if (action === "like" && likesUsedToday >= DAILY_LIMIT) {
+        return showToast(`Daily like limit (${DAILY_LIMIT}) reached`, true);
       }
-      discoverQueue = discRes.data || [];
-      cacheProfiles(discoverQueue);
-      await loadMatches();
-      renderHeader();
-    }
+      const intro = action === "like" ? ($("introInput")?.value.trim() || null) : null;
 
-    async function handleSwipe(targetId, liked, opts = {}) {
-      if (liked && !opts.skipLimitCheck && likesUsedToday >= DAILY_LIMIT) {
-        showToast("Daily like limit reached. Come back tomorrow!", true);
-        return false;
-      }
-
-      const { error } = await sb.from("swipes").upsert(
-        { swiper_id: currentUser.id, target_id: targetId, liked },
-        { onConflict: "swiper_id,target_id" }
-      );
-      if (error) { showToast(friendlyError(error), true); return false; }
-
-      if (liked) {
-        const { data: reciprocal } = await sb
-          .from("swipes").select("swiper_id")
-          .eq("swiper_id", targetId).eq("target_id", currentUser.id).eq("liked", true).maybeSingle();
-        if (reciprocal) {
-          showToast("It's a Mutual Match! You can chat now 🎉");
-          await loadMatches();
-        }
-        await refreshLikes();
-      }
-
-      discoverQueue = discoverQueue.filter(p => p.id !== targetId);
-      renderHeader();
-      if (discoverQueue.length === 0 && !opts.noRefetch) await refreshDiscover();
-      else if (currentScreen === "discover") renderDiscover();
-      return true;
-    }
-
-    async function sendPersonalIntro(targetId) {
-      const p = profileCache.get(targetId);
-      const msg = prompt(`Send a personal message request to ${p?.name || "this user"}:`);
-      if (!msg || !msg.trim()) return;
-      const body = msg.trim().slice(0, 500);
-
-      const ok = await handleSwipe(targetId, true);
-      if (!ok) return;
-
-      const { error } = await sb.from("messages").insert({
-        sender_id: currentUser.id, receiver_id: targetId, body
+      const { error } = await sb.from("swipes").insert({
+        swiper_id: currentUser.id,
+        target_id: targetId,
+        action,
+        intro_message: intro
       });
       if (error) return showToast(friendlyError(error), true);
-      showToast(`Message request sent to ${p?.name || "user"}!`);
+
+      if (action === "like") likesUsedToday += 1;
+      discoverQueue = discoverQueue.filter(p => p.id !== targetId);
+
+      let matched = false;
+      if (action === "like") {
+        const { data: reciprocal } = await sb
+          .from("swipes")
+          .select("id")
+          .eq("swiper_id", targetId)
+          .eq("target_id", currentUser.id)
+          .eq("action", "like")
+          .maybeSingle();
+
+        if (reciprocal) {
+          matched = true;
+          const [a, b] = [currentUser.id, targetId].sort();
+          await sb.from("matches").upsert({ user_a: a, user_b: b }, { onConflict: "user_a,user_b" });
+          showToast("It's a mutual match!");
+          await loadMatches(currentScreen === "matches" ? false : true);
+        } else {
+          showToast("Liked");
+        }
+      }
+
+      renderHeader();
+      if (currentScreen === "discover" && !matched) renderDiscover();
     }
 
     // ---------------------------------------------------------------
     // MATCHES & REQUESTS
     // ---------------------------------------------------------------
-    async function loadMatches() {
+    async function loadMatches(silent = false) {
       if (!currentUser) return;
       const uid = currentUser.id;
-      const [mineRes, likedMeRes] = await Promise.all([
-        sb.from("swipes").select("target_id,liked").eq("swiper_id", uid),
-        sb.from("swipes").select("swiper_id").eq("target_id", uid).eq("liked", true)
+
+      const [mRes, incomingRes, outgoingRes] = await Promise.all([
+        sb.from("matches").select("id,user_a,user_b,created_at").or(`user_a.eq.${uid},user_b.eq.${uid}`),
+        sb.from("swipes").select("swiper_id,intro_message").eq("target_id", uid).eq("action", "like"),
+        sb.from("swipes").select("target_id").eq("swiper_id", uid)
       ]);
 
-      const myMap = new Map((mineRes.data || []).map(r => [r.target_id, r.liked]));
-      const likedMeIds = (likedMeRes.data || []).map(r => r.swiper_id);
-      const mutualIds = likedMeIds.filter(id => myMap.get(id) === true);
-      // Pending = they liked me and I have not acted on them at all (passed users are excluded)
-      const pendingIds = likedMeIds.filter(id => !myMap.has(id));
+      const matchRows = mRes.data || [];
+      const partnerIds = matchRows.map(m => (m.user_a === uid ? m.user_b : m.user_a));
+      const matchedSet = new Set(partnerIds);
 
-      matches = [];
-      requests = [];
+      const outgoingSet = new Set((outgoingRes.data || []).map(s => s.target_id));
+      const reqRows = (incomingRes.data || []).filter(r => !matchedSet.has(r.swiper_id) && !outgoingSet.has(r.swiper_id));
+
       introByUser.clear();
+      reqRows.forEach(r => {
+        if (r.intro_message) introByUser.set(r.swiper_id, r.intro_message);
+      });
 
-      const allIds = [...mutualIds, ...pendingIds];
-      if (allIds.length > 0) {
-        const { data } = await sb.from("profiles").select(PROFILE_COLS).in("id", allIds);
-        cacheProfiles(data);
-        const byId = new Map((data || []).map(p => [p.id, p]));
-        matches = mutualIds.map(id => byId.get(id)).filter(Boolean);
-        requests = pendingIds.map(id => byId.get(id)).filter(Boolean);
+      const neededIds = Array.from(new Set([...partnerIds, ...reqRows.map(r => r.swiper_id)]))
+        .filter(id => !profileCache.has(id));
+
+      if (neededIds.length) {
+        const { data: profs } = await sb.from("profiles").select(PROFILE_COLS).in("id", neededIds);
+        cacheProfiles(profs);
       }
 
-      if (requests.length > 0) {
-        const { data: msgs } = await sb.from("messages")
-          .select("sender_id,body,created_at")
-          .eq("receiver_id", uid).in("sender_id", requests.map(r => r.id))
-          .order("created_at", { ascending: false });
-        (msgs || []).forEach(m => { if (!introByUser.has(m.sender_id)) introByUser.set(m.sender_id, m.body); });
-      }
+      matches = partnerIds.map(id => profileCache.get(id)).filter(Boolean);
+      requests = reqRows.map(r => profileCache.get(r.swiper_id)).filter(Boolean);
 
       renderHeader();
+      if (!silent || currentScreen === "matches") renderMatches();
+    }
+
+    async function revealPhone(partnerId) {
+      if (!isPremium) return showToast("Upgrade to Premium to unlock phone numbers", true);
+      if (unlockedPhones.has(partnerId)) return renderMatches();
+
+      const { data, error } = await sb.rpc("get_match_phone", { target_user_id: partnerId });
+      if (error) return showToast(friendlyError(error), true);
+      unlockedPhones.set(partnerId, data || "Unavailable");
       renderMatches();
     }
 
     function renderMatches() {
-      const list = $("matchesList");
-      if (matches.length === 0) {
-        list.innerHTML = `<p class="meta">No mutual matches yet. Like someone in Discover!</p>`;
+      const mEl = $("matchesList");
+      if (!matches.length) {
+        mEl.innerHTML = `<div class="meta">No mutual matches yet. Keep liking in Discover.</div>`;
       } else {
-        list.innerHTML = matches.map(m => {
-          const phone = unlockedPhones.get(m.id);
+        mEl.innerHTML = matches.map(p => {
+          const phone = unlockedPhones.get(p.id);
           return `
-          <div class="match-item">
-            <div class="tile-head">
-              <div class="tile-emoji">${renderAvatarHtml(m)}</div>
-              <div>
-                <strong>${esc(m.name)}, ${esc(m.age)}</strong>
-                <div class="meta" style="margin:2px 0 0;">${esc(m.looking_for || m.city || "")}</div>
+            <div class="match-item">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                <div>
+                  <strong>${esc(p.name)}</strong>, ${esc(p.age)}
+                  <div class="meta" style="margin:2px 0 0;">${esc(p.city)} · ${esc(p.looking_for)}</div>
+                </div>
+                <button class="btn btn-msg" style="width:auto; padding:8px 14px;" data-act="open-chat" data-uid="${esc(p.id)}">Chat</button>
               </div>
+              ${phone ? `<div class="phone">📞 ${esc(phone)}</div>` : ""}
+              ${isPremium && !phone
+                ? `<button class="btn btn-gold" data-act="unlock-phone" data-uid="${esc(p.id)}">Unlock Phone</button>`
+                : ""}
             </div>
-            <div class="phone" id="phone-${esc(m.id)}">${phone ? "📞 " + esc(phone) : "🔒 Phone locked"}</div>
-            <div class="actions">
-              <button class="btn btn-msg" data-act="chat" data-id="${esc(m.id)}">💬 Chat</button>
-              ${phone ? "" : `<button class="btn btn-gold" style="margin-top:0;" data-act="unlock" data-id="${esc(m.id)}">Unlock Phone</button>`}
-            </div>
-            ${safetyButtons(m.id)}
-          </div>`;
+          `;
         }).join("");
       }
 
       const reqSec = $("requestsSection");
       const reqList = $("requestsList");
-      if (requests.length === 0) {
+      if (!requests.length) {
         reqSec.classList.add("hidden");
       } else {
         reqSec.classList.remove("hidden");
-        reqList.innerHTML = requests.map(r => {
-          const intro = introByUser.get(r.id);
+        reqList.innerHTML = requests.map(p => {
+          const note = introByUser.get(p.id);
           return `
-          <div class="match-item">
-            <div class="tile-head">
-              <div class="tile-emoji">${renderAvatarHtml(r)}</div>
-              <div>
-                <strong>${esc(r.name)}, ${esc(r.age)}</strong>
-                <div class="meta" style="margin:2px 0 0;">${intro ? "Sent you a message request" : "Liked your profile"}</div>
+            <div class="match-item">
+              <strong>${esc(p.name)}</strong>, ${esc(p.age)} <span class="meta">· ${esc(p.city)}</span>
+              ${note ? `<div class="req-msg">“${esc(note)}”</div>` : ""}
+              <div class="actions">
+                <button class="btn btn-reject" data-act="swipe" data-dir="reject" data-uid="${esc(p.id)}">Decline</button>
+                <button class="btn btn-like" data-act="swipe" data-dir="like" data-uid="${esc(p.id)}">Accept &amp; Match</button>
               </div>
             </div>
-            ${intro ? `<div class="req-msg">“${esc(intro)}”</div>` : ""}
-            <div class="actions">
-              <button class="btn btn-reject" data-act="ignore" data-id="${esc(r.id)}">Ignore</button>
-              <button class="btn btn-msg" data-act="accept" data-id="${esc(r.id)}">Accept & Chat</button>
-            </div>
-            ${safetyButtons(r.id)}
-          </div>`;
+          `;
         }).join("");
       }
     }
 
-    async function acceptRequest(partnerId) {
-      // Liking someone who already liked you is free of the daily limit (enforced by the DB trigger)
-      const ok = await handleSwipe(partnerId, true, { skipLimitCheck: true, noRefetch: true });
-      if (!ok) return;
-      await loadMatches();
-      openChat(partnerId);
-    }
-
-    async function ignoreRequest(partnerId) {
-      const ok = await handleSwipe(partnerId, false, { noRefetch: true });
-      if (ok) await loadMatches();
-    }
-
-    async function unlockPhone(targetUserId) {
-      const { data, error } = await sb.rpc("get_match_phone", { target_user_id: targetUserId });
-      if (error) {
-        showToast(friendlyError(error), true);
-        if (error.message.toLowerCase().includes("premium")) switchTab("premium");
-        return;
-      }
-      unlockedPhones.set(targetUserId, data);
-      renderMatches();
-      showToast("Phone number unlocked!");
-    }
-
     // ---------------------------------------------------------------
-    // SAFETY: BLOCK & REPORT
+    // CHAT (Realtime + Polling Fallback)
     // ---------------------------------------------------------------
-    async function blockUser(id, skipConfirm = false) {
-      const p = profileCache.get(id);
-      if (!skipConfirm && !confirm(`Block ${p?.name || "this user"}? You won't see each other or be able to message.`)) return;
-
-      const { error } = await sb.from("blocks").insert({ blocker_id: currentUser.id, blocked_id: id });
-      if (error && error.code !== "23505") return showToast(friendlyError(error), true);
-
-      discoverQueue = discoverQueue.filter(x => x.id !== id);
-      matches = matches.filter(x => x.id !== id);
-      requests = requests.filter(x => x.id !== id);
-      const wasChatting = activeChatPartner?.id === id;
-      if (wasChatting) { activeChatPartner = null; stopChatPolling(); }
-
-      showToast("User blocked");
-      renderHeader();
-      if (currentScreen === "chat" && wasChatting) switchTab("matches");
-      else if (currentScreen === "discover") renderDiscover();
-      else if (currentScreen === "matches") await loadMatches();
-    }
-
-    async function reportUser(id) {
-      const reason = prompt("What's the problem? (fake profile, harassment, inappropriate photo...)");
-      if (!reason || !reason.trim()) return;
-      const { error } = await sb.from("reports").insert({
-        reporter_id: currentUser.id, reported_id: id, reason: reason.trim().slice(0, 500)
-      });
-      if (error) return showToast(friendlyError(error), true);
-      showToast("Report submitted. Thank you.");
-      if (confirm("Also block this user?")) blockUser(id, true);
-    }
-
-    // ---------------------------------------------------------------
-    // CHAT
-    // ---------------------------------------------------------------
-    async function openChat(partnerId) {
-      const p = matches.find(m => m.id === partnerId);
-      if (!p) return showToast("You can chat once you both like each other", true);
-
-      activeChatPartner = { id: p.id, name: p.name };
-      lastMsgSig = "";
-      $("chatWithName").textContent = `💬 ${p.name}`;
-      $("chatEmpty").classList.add("hidden");
-      $("chatActive").classList.remove("hidden");
-      $("chatBox").innerHTML = "";
-
-      setActiveTab("chat");
-      showScreen("chat");
-      await loadMessages();
-      startChatPolling();
-    }
-
-    function startChatPolling() {
-      stopChatPolling();
-      chatPollTimer = setInterval(loadMessages, 5000); // fallback if realtime is not enabled
-      try {
-        chatChannel = sb.channel("msgs-" + currentUser.id)
-          .on("postgres_changes",
-            { event: "INSERT", schema: "public", table: "messages", filter: `receiver_id=eq.${currentUser.id}` },
-            payload => {
-              if (activeChatPartner && payload.new.sender_id === activeChatPartner.id) loadMessages();
-            })
-          .subscribe();
-      } catch (e) { /* polling still works */ }
-    }
-
     function stopChatPolling() {
       if (chatPollTimer) { clearInterval(chatPollTimer); chatPollTimer = null; }
       if (chatChannel) { sb.removeChannel(chatChannel); chatChannel = null; }
+      lastMsgSig = "";
     }
 
-    async function loadMessages() {
-      if (!activeChatPartner || !currentUser) return;
-      const partner = activeChatPartner;
-      const me = currentUser.id;
+    async function openChat(partnerId) {
+      const partner = profileCache.get(partnerId) || matches.find(m => m.id === partnerId);
+      if (!partner) return switchTab("matches");
+
+      activeChatPartner = partner;
+      stopChatPolling();
+      setActiveTab("chat");
+      showScreen("chat");
+
+      $("chatEmpty").classList.add("hidden");
+      $("chatActive").classList.remove("hidden");
+      $("chatWithName").textContent = `${partner.name}, ${partner.age}`;
+
+      await fetchMessages();
+      subscribeChatRealtime(partner.id);
+      chatPollTimer = setInterval(fetchMessages, 3500);
+    }
+
+    function subscribeChatRealtime(partnerId) {
+      const uid = currentUser.id;
+      const roomKey = [uid, partnerId].sort().join("_");
+      chatChannel = sb
+        .channel(`chat-${roomKey}`)
+        .on(
+          "postgres_changes",
+          { event: "INSERT", schema: "public", table: "messages" },
+          payload => {
+            const m = payload.new;
+            const relevant =
+              (m.sender_id === uid && m.receiver_id === partnerId) ||
+              (m.sender_id === partnerId && m.receiver_id === uid);
+            if (relevant) fetchMessages();
+          }
+        )
+        .subscribe();
+    }
+
+    async function fetchMessages() {
+      if (!currentUser || !activeChatPartner) return;
+      const uid = currentUser.id;
+      const pid = activeChatPartner.id;
+
       const { data, error } = await sb
-        .from("messages").select("id,sender_id,receiver_id,body,created_at")
-        .or(`and(sender_id.eq.${me},receiver_id.eq.${partner.id}),and(sender_id.eq.${partner.id},receiver_id.eq.${me})`)
-        .order("created_at", { ascending: false })
+        .from("messages")
+        .select("id,sender_id,receiver_id,body,created_at")
+        .or(`and(sender_id.eq.${uid},receiver_id.eq.${pid}),and(sender_id.eq.${pid},receiver_id.eq.${uid})`)
+        .order("created_at", { ascending: true })
         .limit(200);
 
-      if (error || !activeChatPartner || activeChatPartner.id !== partner.id) return;
-      const rows = (data || []).slice().reverse();
-
-      // Only redraw when something changed so scrolling is not reset
-      const sig = rows.length + ":" + (rows.length ? rows[rows.length - 1].id : "");
+      if (error) return;
+      const rows = data || [];
+      const sig = rows.map(r => `${r.id}:${r.body}`).join("|");
       if (sig === lastMsgSig) return;
       lastMsgSig = sig;
 
       const box = $("chatBox");
-      if (rows.length === 0) {
-        box.innerHTML = `<p class="meta" style="text-align:center;margin:auto;">Say hi to ${esc(partner.name)}!</p>`;
-        return;
-      }
-      box.innerHTML = rows.map(msg => `
-        <div class="msg-bubble ${msg.sender_id === me ? "msg-me" : "msg-them"}">${esc(msg.body)}</div>
-      `).join("");
+      box.innerHTML = rows.length
+        ? rows.map(m => `
+            <div class="msg-bubble ${m.sender_id === uid ? "msg-me" : "msg-them"}">${esc(m.body)}</div>
+          `).join("")
+        : `<div class="meta" style="text-align:center; margin:auto;">Say hi to ${esc(activeChatPartner.name)}!</div>`;
       box.scrollTop = box.scrollHeight;
     }
 
     async function sendMessage() {
-      if (!activeChatPartner) return;
+      if (!currentUser || !activeChatPartner) return;
       const input = $("chatInput");
       const body = input.value.trim();
       if (!body) return;
+
       const btn = $("sendBtn");
       btn.disabled = true;
       const { error } = await sb.from("messages").insert({
-        sender_id: currentUser.id, receiver_id: activeChatPartner.id, body: body.slice(0, 1000)
+        sender_id: currentUser.id,
+        receiver_id: activeChatPartner.id,
+        body
       });
       btn.disabled = false;
+
       if (error) return showToast(friendlyError(error), true);
       input.value = "";
-      lastMsgSig = "";
-      loadMessages();
+      await fetchMessages();
+    }
+
+    async function blockActivePartner() {
+      if (!currentUser || !activeChatPartner) return;
+      if (!confirm(`Block ${activeChatPartner.name}? You won't see each other again.`)) return;
+
+      const { error } = await sb.from("blocks").insert({
+        blocker_id: currentUser.id,
+        blocked_id: activeChatPartner.id
+      });
+      if (error) return showToast(friendlyError(error), true);
+
+      activeChatPartner = null;
+      stopChatPolling();
+      showToast("User blocked");
+      await loadAppData();
+      switchTab("matches");
     }
 
     // ---------------------------------------------------------------
-    // EVENTS (no inline onclick handlers, so nothing from the DB is ever run as code)
+    // EVENT DELEGATION & BOOT
     // ---------------------------------------------------------------
-    document.addEventListener("click", e => {
-      const el = e.target.closest("[data-act]");
-      if (!el || el.disabled) return;
-      const id = el.dataset.id;
-      switch (el.dataset.act) {
-        case "google": signInWithGoogle(); break;
-        case "logout": signOut(); break;
-        case "tab": switchTab(el.dataset.tab); break;
-        case "toggle-interest": toggleInterest(el.dataset.val); break;
-        case "save-profile": saveProfile(); break;
-        case "cancel-edit": editing = false; switchTab("me"); break;
-        case "edit-profile": openProfileForm(true); break;
-        case "delete-account": deleteAccount(); break;
-        case "mode": discoverMode = el.dataset.mode; renderDiscover(); break;
-        case "refresh": refreshDiscover(); break;
-        case "pass": handleSwipe(id, false); break;
-        case "like": handleSwipe(id, true); break;
-        case "intro": sendPersonalIntro(id); break;
-        case "accept": acceptRequest(id); break;
-        case "ignore": ignoreRequest(id); break;
-        case "chat": openChat(id); break;
-        case "unlock": unlockPhone(id); break;
-        case "block": blockUser(id); break;
-        case "block-active": if (activeChatPartner) blockUser(activeChatPartner.id); break;
-        case "report": reportUser(id); break;
-        case "send-message": sendMessage(); break;
-      }
-    });
+    function bindEvents() {
+      $("termsCheck").addEventListener("change", e => {
+        $("googleBtn").disabled = !e.target.checked;
+      });
+      $("profDob").addEventListener("change", autoCalcAge);
+      $("profPhoto").addEventListener("change", onPhotoChange);
 
-    document.addEventListener("input", e => {
-      if (e.target.id === "searchInput") { searchQuery = e.target.value; renderProfileCards(); }
-    });
+      document.addEventListener("input", e => {
+        if (e.target.id === "discoverSearch") {
+          searchQuery = e.target.value;
+          renderDiscover();
+        }
+      });
 
-    document.addEventListener("change", e => {
-      const t = e.target;
-      if (t.id === "cityFilter") { selectedCity = t.value; renderProfileCards(); }
-      else if (t.id === "genderFilter") { selectedGender = t.value; renderProfileCards(); }
-      else if (t.id === "profDob") autoCalcAge();
-      else if (t.id === "profPhoto") onPhotoChange();
-      else if (t.id === "termsCheck") $("googleBtn").disabled = !t.checked;
-    });
+      document.addEventListener("change", e => {
+        if (e.target.id === "discoverCity") {
+          selectedCity = e.target.value;
+          renderDiscover();
+        } else if (e.target.id === "discoverGender") {
+          selectedGender = e.target.value;
+          renderDiscover();
+        }
+      });
 
-    document.addEventListener("keydown", e => {
-      if (e.target.id === "chatInput" && e.key === "Enter") sendMessage();
-    });
+      $("chatInput").addEventListener("keydown", e => {
+        if (e.key === "Enter" && !e.shiftKey) {
+          e.preventDefault();
+          sendMessage();
+        }
+      });
 
+      document.addEventListener("click", async e => {
+        const el = e.target.closest("[data-act]");
+        if (!el) return;
+        const act = el.dataset.act;
+
+        if (act === "google") return signInWithGoogle();
+        if (act === "logout") return signOut();
+        if (act === "tab") return switchTab(el.dataset.tab);
+        if (act === "toggle-interest") return toggleInterest(el.dataset.val);
+        if (act === "save-profile") return saveProfile();
+        if (act === "edit-profile") return openProfileForm(true);
+        if (act === "cancel-edit") return switchTab("me");
+        if (act === "delete-account") return deleteAccount();
+        if (act === "discover-mode") {
+          discoverMode = el.dataset.mode;
+          return renderDiscover();
+        }
+        if (act === "swipe") {
+          await handleSwipe(el.dataset.uid, el.dataset.dir);
+          if (currentScreen === "matches") await loadMatches();
+          return;
+        }
+        if (act === "open-chat") return openChat(el.dataset.uid);
+        if (act === "unlock-phone") return revealPhone(el.dataset.uid);
+        if (act === "send-message") return sendMessage();
+        if (act === "block-active") return blockActivePartner();
+      });
+    }
+
+    bindEvents();
     init();
   </script>
 </body>
