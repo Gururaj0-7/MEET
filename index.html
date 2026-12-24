@@ -75,7 +75,7 @@
       display: flex; align-items: center; justify-content: center; overflow: hidden;
       font-size: 64px; background: linear-gradient(135deg, #334155, #1e293b);
     }
-    .avatar img, .tile-emoji img {
+    .avatar img, .tile-emoji img, .match-avatar img {
       width: 100%; height: 100%; object-fit: cover; object-position: center 20%;
     }
     .photo-preview {
@@ -103,7 +103,6 @@
     input[readonly] { opacity: 0.7; }
     textarea { resize: vertical; min-height: 64px; }
     .actions { display: flex; gap: 8px; margin-top: 12px; }
-    .small-actions { display: flex; gap: 8px; margin-top: 8px; justify-content: flex-end; }
     .btn {
       width: 100%; padding: 12px; border: none; border-radius: 12px;
       font-size: 14px; font-weight: 700; cursor: pointer; margin-top: 10px;
@@ -120,13 +119,28 @@
       background: #0f172a; padding: 14px; border-radius: 12px;
       margin-bottom: 10px; border: 1px solid var(--border);
     }
+    .match-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+    .match-info { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .match-avatar {
+      width: 46px; height: 46px; border-radius: 50%; overflow: hidden; flex-shrink: 0;
+      background: #1e293b; display: flex; align-items: center; justify-content: center; font-size: 20px;
+    }
+    .match-preview {
+      font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      max-width: 200px; margin-top: 2px;
+    }
     .req-msg {
       margin-top: 10px; padding: 8px 10px; border-radius: 10px; background: var(--card);
       border: 1px solid var(--border); font-size: 13px; color: var(--text); word-break: break-word;
     }
     .phone { font-family: monospace; font-size: 14px; color: var(--green); margin-top: 6px; }
+    .chat-header {
+      display: flex; justify-content: space-between; align-items: center;
+      margin-bottom: 10px; gap: 8px; padding-bottom: 10px; border-bottom: 1px solid var(--border);
+    }
+    .chat-sub { font-size: 11px; color: var(--green); display: block; }
     .chat-box {
-      height: 280px; overflow-y: auto; background: #0f172a; border: 1px solid var(--border);
+      height: 300px; overflow-y: auto; background: #0f172a; border: 1px solid var(--border);
       border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 8px;
       margin-bottom: 10px;
     }
@@ -136,6 +150,7 @@
     }
     .msg-me { background: var(--accent); color: #fff; align-self: flex-end; border-bottom-right-radius: 4px; }
     .msg-them { background: var(--card); color: var(--text); align-self: flex-start; border-bottom-left-radius: 4px; border: 1px solid var(--border); }
+    .msg-meta { font-size: 10px; opacity: 0.75; margin-top: 3px; text-align: right; }
     .chat-input-row { display: flex; gap: 8px; }
     .chat-input-row input { flex: 1; }
     .chat-input-row button { width: auto; margin-top: 0; padding: 11px 16px; }
@@ -266,8 +281,14 @@
         Pick a mutual match from <strong>Matches</strong> to chat.
       </div>
       <div id="chatActive" class="hidden">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; gap:8px;">
-          <strong id="chatWithName">Chat</strong>
+        <div class="chat-header">
+          <div class="match-info">
+            <div class="match-avatar" id="chatAvatar">🙂</div>
+            <div>
+              <strong id="chatWithName">Chat</strong>
+              <span class="chat-sub" id="chatLiveStatus">Realtime + Sync</span>
+            </div>
+          </div>
           <div style="display:flex; gap:6px;">
             <button class="btn-ghost" data-act="block-active">Block</button>
             <button class="btn-ghost" data-act="tab" data-tab="matches">← Back</button>
@@ -306,7 +327,7 @@
     // ---------------------------------------------------------------
     const SUPABASE_URL = "https://bpaxwtqdxtlnlkzarocr.supabase.co";
     const SUPABASE_ANON_KEY = "sb_publishable_uOGTTDdYk-VF69txhcBjIA_QBAAPeBZ";
-    const DAILY_LIMIT = 10; // must match the limit inside the SQL trigger
+    const DAILY_LIMIT = 10;
     const PHOTO_BUCKET = "profile-photos";
     const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
     const PHOTO_TYPES = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
@@ -357,6 +378,7 @@
     const profileCache = new Map();
     const unlockedPhones = new Map();
     const introByUser = new Map();
+    const lastMsgByPartner = new Map();
 
     // ---------------------------------------------------------------
     // HELPERS
@@ -399,6 +421,13 @@
     }
 
     function cacheProfiles(list) { (list || []).forEach(p => profileCache.set(p.id, p)); }
+
+    function formatTime(iso) {
+      if (!iso) return "";
+      const d = new Date(iso);
+      if (isNaN(d.getTime())) return "";
+      return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    }
 
     function calcAge(dobStr) {
       const dob = new Date(dobStr + "T00:00:00");
@@ -469,6 +498,7 @@
       unlockedPhones.clear();
       profileCache.clear();
       introByUser.clear();
+      lastMsgByPartner.clear();
       renderHeader();
     }
 
@@ -925,9 +955,19 @@
         if (reciprocal) {
           matched = true;
           const [a, b] = [currentUser.id, targetId].sort();
-          await sb.from("matches").upsert({ user_a: a, user_b: b }, { onConflict: "user_a,user_b" });
-          showToast("It's a mutual match!");
-          await loadMatches(currentScreen === "matches" ? false : true);
+          const { error: mErr } = await sb
+            .from("matches")
+            .upsert({ user_a: a, user_b: b }, { onConflict: "user_a,user_b" });
+          if (mErr) {
+            showToast("Matched, but chat setup failed: " + friendlyError(mErr), true);
+          } else {
+            const partnerName = profileCache.get(targetId)?.name || "your match";
+            showToast(`It's a mutual match with ${partnerName}!`);
+            await loadMatches(true);
+            renderHeader();
+            await openChat(targetId);
+            return;
+          }
         } else {
           showToast("Liked");
         }
@@ -944,15 +984,28 @@
       if (!currentUser) return;
       const uid = currentUser.id;
 
-      const [mRes, incomingRes, outgoingRes] = await Promise.all([
+      const [mRes, incomingRes, outgoingRes, msgRes] = await Promise.all([
         sb.from("matches").select("id,user_a,user_b,created_at").or(`user_a.eq.${uid},user_b.eq.${uid}`),
         sb.from("swipes").select("swiper_id,intro_message").eq("target_id", uid).eq("action", "like"),
-        sb.from("swipes").select("target_id").eq("swiper_id", uid)
+        sb.from("swipes").select("target_id").eq("swiper_id", uid),
+        sb.from("messages")
+          .select("sender_id,receiver_id,body,created_at")
+          .or(`sender_id.eq.${uid},receiver_id.eq.${uid}`)
+          .order("created_at", { ascending: false })
+          .limit(200)
       ]);
 
       const matchRows = mRes.data || [];
       const partnerIds = matchRows.map(m => (m.user_a === uid ? m.user_b : m.user_a));
       const matchedSet = new Set(partnerIds);
+
+      lastMsgByPartner.clear();
+      (msgRes.data || []).forEach(msg => {
+        const partnerId = msg.sender_id === uid ? msg.receiver_id : msg.sender_id;
+        if (!lastMsgByPartner.has(partnerId)) {
+          lastMsgByPartner.set(partnerId, msg.body);
+        }
+      });
 
       const outgoingSet = new Set((outgoingRes.data || []).map(s => s.target_id));
       const reqRows = (incomingRes.data || []).filter(r => !matchedSet.has(r.swiper_id) && !outgoingSet.has(r.swiper_id));
@@ -994,12 +1047,16 @@
       } else {
         mEl.innerHTML = matches.map(p => {
           const phone = unlockedPhones.get(p.id);
+          const preview = lastMsgByPartner.get(p.id) || `${p.city} · ${p.looking_for}`;
           return `
             <div class="match-item">
-              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-                <div>
-                  <strong>${esc(p.name)}</strong>, ${esc(p.age)}
-                  <div class="meta" style="margin:2px 0 0;">${esc(p.city)} · ${esc(p.looking_for)}</div>
+              <div class="match-row">
+                <div class="match-info">
+                  <div class="match-avatar">${renderProfileMedia(p)}</div>
+                  <div style="min-width:0;">
+                    <strong>${esc(p.name)}</strong>, ${esc(p.age)}
+                    <div class="match-preview">${esc(preview)}</div>
+                  </div>
                 </div>
                 <button class="btn btn-msg" style="width:auto; padding:8px 14px;" data-act="open-chat" data-uid="${esc(p.id)}">Chat</button>
               </div>
@@ -1035,7 +1092,7 @@
     }
 
     // ---------------------------------------------------------------
-    // CHAT (Realtime + Polling Fallback)
+    // CHAT (Realtime + Polling Fallback + Instant Optimistic Send)
     // ---------------------------------------------------------------
     function stopChatPolling() {
       if (chatPollTimer) { clearInterval(chatPollTimer); chatPollTimer = null; }
@@ -1044,7 +1101,14 @@
     }
 
     async function openChat(partnerId) {
-      const partner = profileCache.get(partnerId) || matches.find(m => m.id === partnerId);
+      let partner = profileCache.get(partnerId) || matches.find(m => m.id === partnerId);
+      if (!partner) {
+        const { data } = await sb.from("profiles").select(PROFILE_COLS).eq("id", partnerId).maybeSingle();
+        if (data) {
+          profileCache.set(data.id, data);
+          partner = data;
+        }
+      }
       if (!partner) return switchTab("matches");
 
       activeChatPartner = partner;
@@ -1055,10 +1119,13 @@
       $("chatEmpty").classList.add("hidden");
       $("chatActive").classList.remove("hidden");
       $("chatWithName").textContent = `${partner.name}, ${partner.age}`;
+      $("chatAvatar").innerHTML = renderProfileMedia(partner);
+      $("chatLiveStatus").textContent = "Connecting...";
 
       await fetchMessages();
       subscribeChatRealtime(partner.id);
       chatPollTimer = setInterval(fetchMessages, 3500);
+      $("chatInput").focus();
     }
 
     function subscribeChatRealtime(partnerId) {
@@ -1077,7 +1144,23 @@
             if (relevant) fetchMessages();
           }
         )
-        .subscribe();
+        .subscribe(status => {
+          $("chatLiveStatus").textContent = status === "SUBSCRIBED" ? "Live Realtime" : "Polling sync";
+        });
+    }
+
+    function renderMessageRows(rows) {
+      const uid = currentUser.id;
+      const box = $("chatBox");
+      box.innerHTML = rows.length
+        ? rows.map(m => `
+            <div class="msg-bubble ${m.sender_id === uid ? "msg-me" : "msg-them"}">
+              <div>${esc(m.body)}</div>
+              <div class="msg-meta">${esc(m.pending ? "Sending…" : formatTime(m.created_at))}</div>
+            </div>
+          `).join("")
+        : `<div class="meta" style="text-align:center; margin:auto;">Say hi to ${esc(activeChatPartner.name)}!</div>`;
+      box.scrollTop = box.scrollHeight;
     }
 
     async function fetchMessages() {
@@ -1097,14 +1180,8 @@
       const sig = rows.map(r => `${r.id}:${r.body}`).join("|");
       if (sig === lastMsgSig) return;
       lastMsgSig = sig;
-
-      const box = $("chatBox");
-      box.innerHTML = rows.length
-        ? rows.map(m => `
-            <div class="msg-bubble ${m.sender_id === uid ? "msg-me" : "msg-them"}">${esc(m.body)}</div>
-          `).join("")
-        : `<div class="meta" style="text-align:center; margin:auto;">Say hi to ${esc(activeChatPartner.name)}!</div>`;
-      box.scrollTop = box.scrollHeight;
+      if (rows.length) lastMsgByPartner.set(pid, rows[rows.length - 1].body);
+      renderMessageRows(rows);
     }
 
     async function sendMessage() {
@@ -1115,6 +1192,17 @@
 
       const btn = $("sendBtn");
       btn.disabled = true;
+      input.value = "";
+
+      const box = $("chatBox");
+      const tempId = "temp-" + Date.now();
+      const pendingEl = document.createElement("div");
+      pendingEl.className = "msg-bubble msg-me";
+      pendingEl.dataset.tempId = tempId;
+      pendingEl.innerHTML = `<div>${esc(body)}</div><div class="msg-meta">Sending…</div>`;
+      box.appendChild(pendingEl);
+      box.scrollTop = box.scrollHeight;
+
       const { error } = await sb.from("messages").insert({
         sender_id: currentUser.id,
         receiver_id: activeChatPartner.id,
@@ -1122,8 +1210,12 @@
       });
       btn.disabled = false;
 
-      if (error) return showToast(friendlyError(error), true);
-      input.value = "";
+      if (error) {
+        pendingEl.remove();
+        input.value = body;
+        return showToast(friendlyError(error), true);
+      }
+      lastMsgSig = "";
       await fetchMessages();
     }
 
