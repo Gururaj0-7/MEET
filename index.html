@@ -374,6 +374,7 @@
     let previewUrl = null;
     let initRunning = false;
     let pendingInit = false;
+    let swipeBusy = false;
     let toastTimer = null;
     const profileCache = new Map();
     const unlockedPhones = new Map();
@@ -459,7 +460,7 @@
 
     function todayStartIso() {
       const d = new Date();
-      d.setHours(0, 0, 0, 0);
+      d.setUTCHours(0, 0, 0, 0);
       return d.toISOString();
     }
 
@@ -495,6 +496,7 @@
       selectedGender = "all";
       editing = false;
       existingPhotoUrl = "";
+      swipeBusy = false;
       unlockedPhones.clear();
       profileCache.clear();
       introByUser.clear();
@@ -878,7 +880,8 @@
         return;
       }
 
-      const likeDisabled = likesUsedToday >= DAILY_LIMIT ? "disabled" : "";
+      const likeDisabled = (likesUsedToday >= DAILY_LIMIT || swipeBusy) ? "disabled" : "";
+      const passDisabled = swipeBusy ? "disabled" : "";
 
       if (discoverMode === "list") {
         root.innerHTML = toolbarHtml + `
@@ -895,7 +898,7 @@
                 ${p.bio ? `<p class="meta bio">${esc(p.bio)}</p>` : ""}
                 <div>${(p.interests || []).map(i => `<span class="tag">${esc(i)}</span>`).join("")}</div>
                 <div class="actions">
-                  <button class="btn btn-reject" data-act="swipe" data-dir="reject" data-uid="${esc(p.id)}">Pass</button>
+                  <button class="btn btn-reject" ${passDisabled} data-act="swipe" data-dir="reject" data-uid="${esc(p.id)}">Pass</button>
                   <button class="btn btn-like" ${likeDisabled} data-act="swipe" data-dir="like" data-uid="${esc(p.id)}">Like</button>
                 </div>
               </div>
@@ -918,63 +921,76 @@
         <label for="introInput">Optional opening note (sent with Like)</label>
         <input type="text" id="introInput" maxlength="160" placeholder="Coffee at 6 or beach walk?" />
         <div class="actions">
-          <button class="btn btn-reject" data-act="swipe" data-dir="reject" data-uid="${esc(p.id)}">Pass</button>
+          <button class="btn btn-reject" ${passDisabled} data-act="swipe" data-dir="reject" data-uid="${esc(p.id)}">Pass</button>
           <button class="btn btn-like" ${likeDisabled} data-act="swipe" data-dir="like" data-uid="${esc(p.id)}">Like</button>
         </div>
       `;
     }
 
     async function handleSwipe(targetId, action) {
-      if (!currentUser) return;
+      if (!currentUser || swipeBusy) return;
       if (action === "like" && likesUsedToday >= DAILY_LIMIT) {
         return showToast(`Daily like limit (${DAILY_LIMIT}) reached`, true);
       }
-      const intro = action === "like" ? ($("introInput")?.value.trim() || null) : null;
 
-      const { error } = await sb.from("swipes").insert({
-        swiper_id: currentUser.id,
-        target_id: targetId,
-        action,
-        intro_message: intro
-      });
-      if (error) return showToast(friendlyError(error), true);
+      swipeBusy = true;
+      if (currentScreen === "discover") renderDiscover();
 
-      if (action === "like") likesUsedToday += 1;
-      discoverQueue = discoverQueue.filter(p => p.id !== targetId);
+      try {
+        const intro = action === "like" ? ($("introInput")?.value.trim() || null) : null;
 
-      let matched = false;
-      if (action === "like") {
-        const { data: reciprocal } = await sb
-          .from("swipes")
-          .select("id")
-          .eq("swiper_id", targetId)
-          .eq("target_id", currentUser.id)
-          .eq("action", "like")
-          .maybeSingle();
+        const { error } = await sb.from("swipes").upsert({
+          swiper_id: currentUser.id,
+          target_id: targetId,
+          action,
+          intro_message: intro
+        }, { onConflict: "swiper_id,target_id", ignoreDuplicates: true });
 
-        if (reciprocal) {
-          matched = true;
-          const [a, b] = [currentUser.id, targetId].sort();
-          const { error: mErr } = await sb
-            .from("matches")
-            .upsert({ user_a: a, user_b: b }, { onConflict: "user_a,user_b" });
-          if (mErr) {
-            showToast("Matched, but chat setup failed: " + friendlyError(mErr), true);
-          } else {
-            const partnerName = profileCache.get(targetId)?.name || "your match";
-            showToast(`It's a mutual match with ${partnerName}!`);
-            await loadMatches(true);
-            renderHeader();
-            await openChat(targetId);
-            return;
-          }
-        } else {
-          showToast("Liked");
+        if (error && error.code !== "23505") {
+          showToast(friendlyError(error), true);
+          return;
         }
-      }
 
-      renderHeader();
-      if (currentScreen === "discover" && !matched) renderDiscover();
+        if (action === "like") likesUsedToday = Math.min(DAILY_LIMIT, likesUsedToday + 1);
+        discoverQueue = discoverQueue.filter(p => p.id !== targetId);
+
+        let matched = false;
+        if (action === "like") {
+          const { data: reciprocal } = await sb
+            .from("swipes")
+            .select("id")
+            .eq("swiper_id", targetId)
+            .eq("target_id", currentUser.id)
+            .eq("action", "like")
+            .maybeSingle();
+
+          if (reciprocal) {
+            matched = true;
+            const [a, b] = [currentUser.id, targetId].sort();
+            const { error: mErr } = await sb
+              .from("matches")
+              .upsert({ user_a: a, user_b: b }, { onConflict: "user_a,user_b" });
+            if (mErr) {
+              showToast("Matched, but chat setup failed: " + friendlyError(mErr), true);
+            } else {
+              const partnerName = profileCache.get(targetId)?.name || "your match";
+              showToast(`It's a mutual match with ${partnerName}!`);
+              await loadMatches(true);
+              renderHeader();
+              await openChat(targetId);
+              return;
+            }
+          } else {
+            showToast("Liked");
+          }
+        }
+
+        renderHeader();
+        if (currentScreen === "discover" && !matched) renderDiscover();
+      } finally {
+        swipeBusy = false;
+        if (currentScreen === "discover") renderDiscover();
+      }
     }
 
     // ---------------------------------------------------------------
